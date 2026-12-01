@@ -1,4 +1,4 @@
-DROP TABLE IF EXISTS pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
 CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason
@@ -6,11 +6,25 @@ CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, 
 CREATE TEMP TABLE old_rel AS SELECT concept_id_1, concept_id_2, relationship_id
   FROM @delta.concept_relationship_delta WHERE project_id = @project AND invalid_reason IS NULL;
 
--- vocabulary bootstrap
+-- ids already taken, including metadata ids that have no concept_delta row
+CREATE TEMP TABLE reserved AS
+SELECT concept_id FROM @delta.concept_delta
+UNION SELECT vocabulary_concept_id FROM @delta.vocabulary_delta
+UNION SELECT domain_concept_id FROM @delta.domain_delta
+UNION SELECT concept_class_concept_id FROM @delta.concept_class_delta
+UNION SELECT relationship_concept_id FROM @delta.relationship_delta;
+
+-- vocabulary bootstrap: free ids counting down from the end of the block
 CREATE TEMP TABLE new_vocab AS
-SELECT r.id_end - v.ord AS concept_id, v.id, v.name FROM @delta.project r, vocabs v
-WHERE r.project_id = @project AND NOT EXISTS (SELECT 1 FROM @delta.vocabulary_delta d
-  WHERE d.project_id = @project AND d.vocabulary_id = v.id);
+WITH n AS (
+  SELECT v.id, v.name, row_number() OVER (ORDER BY v.ord) AS rn FROM vocabs v
+  WHERE NOT EXISTS (SELECT 1 FROM @delta.vocabulary_delta d WHERE d.project_id = @project AND d.vocabulary_id = v.id)),
+free AS (
+  SELECT g AS concept_id, row_number() OVER (ORDER BY g DESC) AS rn FROM @delta.project r,
+    LATERAL generate_series(r.id_end - 1, (r.id_end - 1 - (SELECT count(*) FROM n) - (SELECT count(*) FROM reserved))::integer, -1) g
+  WHERE r.project_id = @project AND NOT EXISTS (SELECT 1 FROM reserved x WHERE x.concept_id = g))
+SELECT free.concept_id, n.id, n.name FROM n JOIN free USING (rn);
+INSERT INTO reserved SELECT concept_id FROM new_vocab;
 INSERT INTO @delta.concept_delta
 SELECT @project, concept_id, name, 'Metadata', 'Vocabulary', 'Vocabulary', 'S', 'OMOP generated', current_date, '2099-12-31', NULL FROM new_vocab;
 INSERT INTO @delta.vocabulary_delta
@@ -24,11 +38,17 @@ WITH d AS (
          trim(reverse_relationship_id) AS rev, 0 AS pri FROM rel_defs
   UNION ALL SELECT trim(reverse_relationship_id), trim(reverse_relationship_id), trim(is_hierarchical), trim(defines_ancestry),
          trim(relationship_id), 1 FROM rel_defs),
-u AS (SELECT DISTINCT ON (rid) * FROM d WHERE rid <> '' ORDER BY rid, pri)
-SELECT coalesce((SELECT max(relationship_concept_id) FROM @delta.relationship_delta WHERE project_id = @project), r.id_start - 1)
-       + row_number() OVER (ORDER BY u.rid) AS concept_id, u.*
-FROM @delta.project r, u
-WHERE r.project_id = @project AND NOT EXISTS (SELECT 1 FROM @views.relationship x WHERE x.relationship_id = u.rid);
+u AS (SELECT DISTINCT ON (rid) * FROM d WHERE rid <> '' ORDER BY rid, pri),
+n AS (SELECT u.*, row_number() OVER (ORDER BY u.rid) AS rn FROM u
+  WHERE NOT EXISTS (SELECT 1 FROM @views.relationship x WHERE x.relationship_id = u.rid)),
+b AS (SELECT coalesce((SELECT max(relationship_concept_id) FROM @delta.relationship_delta WHERE project_id = @project) + 1, r.id_start) AS lo
+  FROM @delta.project r WHERE r.project_id = @project),
+free AS (
+  SELECT g AS concept_id, row_number() OVER (ORDER BY g) AS rn FROM b,
+    LATERAL generate_series(b.lo, (b.lo + (SELECT count(*) FROM n) + (SELECT count(*) FROM reserved))::integer) g
+  WHERE NOT EXISTS (SELECT 1 FROM reserved x WHERE x.concept_id = g))
+SELECT free.concept_id, n.* FROM n JOIN free USING (rn);
+INSERT INTO reserved SELECT concept_id FROM new_rel;
 INSERT INTO @delta.concept_delta
 SELECT @project, concept_id, rname, 'Metadata', 'OMOP Extension', 'Relationship', 'S', rid, current_date, '2099-12-31', NULL FROM new_rel;
 INSERT INTO @delta.relationship_delta SELECT @project, rid, rname, ih, da, rev, concept_id FROM new_rel;
@@ -129,8 +149,13 @@ SELECT coalesce(max(d.concept_id), r.id_start - 1) AS hi, r.id_end AS lim FROM @
 LEFT JOIN @delta.concept_delta d ON d.project_id = r.project_id AND d.domain_id <> 'Metadata'
  AND d.concept_id BETWEEN r.id_start AND r.id_end - 1
 WHERE r.project_id = @project GROUP BY r.id_start, r.id_end;
-UPDATE cn SET concept_id = (SELECT hi FROM id_base) + x.rn
-FROM (SELECT vocabulary_id, ckey, row_number() OVER (ORDER BY vocabulary_id, ckey) AS rn FROM cn WHERE concept_id IS NULL) x
+WITH x AS (SELECT vocabulary_id, ckey, row_number() OVER (ORDER BY vocabulary_id, ckey) AS rn FROM cn WHERE concept_id IS NULL),
+free AS (
+  SELECT g AS concept_id, row_number() OVER (ORDER BY g) AS rn FROM id_base b,
+    LATERAL generate_series(b.hi + 1, (b.hi + 1 + (SELECT count(*) FROM x) + (SELECT count(*) FROM reserved))::integer) g
+  WHERE NOT EXISTS (SELECT 1 FROM reserved r WHERE r.concept_id = g))
+UPDATE cn SET concept_id = free.concept_id
+FROM x JOIN free USING (rn)
 WHERE cn.vocabulary_id = x.vocabulary_id AND cn.ckey = x.ckey AND cn.concept_id IS NULL;
 INSERT INTO abort SELECT 'id block exhausted' FROM id_base WHERE (SELECT max(concept_id) FROM cn) >= lim - 100;
 ALTER TABLE cn ADD COLUMN is_new boolean;

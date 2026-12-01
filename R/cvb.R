@@ -208,17 +208,20 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
   in_txn(con, function() {
     jx(con, render("SELECT pg_advisory_xact_lock(hashtext(@project))", id))
     jx(con, render(read_sql("sql/build.sql"), id))
-    stop_if <- jq(con, "SELECT reason FROM abort")$reason
-    if (length(stop_if)) if (dry_run) warning("would abort: ", stop_if[[1]], call. = FALSE) else stop(stop_if[[1]])
+    aborts <- jq(con, "SELECT reason FROM abort")$reason
+    if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
     print(jq(con, "SELECT step, n FROM summary ORDER BY step"), row.names = FALSE)
     print(utils::head(jq(con, "SELECT reason, ord, code FROM src_reject ORDER BY reason, ord"), 10), row.names = FALSE)
     rv <- file.path(out, "review"); dir.create(rv, showWarnings = FALSE)
+    unlink(file.path(rv, "would_abort.txt"))
     for (f in sort(Sys.glob("sql/review/*.sql")))
       utils::write.csv(jq(con, render(read_sql(f), id)), file.path(rv, sub("sql$", "csv", basename(f))), row.names = FALSE, na = "")
     failed <- failed_checks(run_checks(con, id, rv))
-    if (length(failed)) {
-      msg <- paste("validation failed:", paste(failed, collapse = ", "))
-      if (dry_run) warning("would abort: ", msg, call. = FALSE) else stop(msg, call. = FALSE)
+    if (length(failed)) aborts <- c(aborts, paste("validation failed:", paste(failed, collapse = ", ")))
+    if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
+    if (length(aborts)) {
+      writeLines(aborts, file.path(rv, "would_abort.txt"))
+      message(paste("would abort:", aborts, collapse = "\n"))
     }
     if (dry_run) message("dry run: rolling back")
   }, commit = !dry_run)

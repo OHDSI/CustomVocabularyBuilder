@@ -28,7 +28,7 @@ bin/cvb export <project>                 # writes release/<project>/*.csv
 ```
 
 ## GitHub Action (review, then apply)
-`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing), exports and publishes a release.
+`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`. After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing), exports and publishes a release.
 
 One-time setup in the GitHub repo (Settings > Secrets and variables > Actions):
 - **Secrets:** `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `CVB_CORE` (the schema that holds the core vocabulary tables). Optional: `CVB_SCHEMA` (defaults to `CVB_CORE`) and `PGSSLMODE` (e.g. `require`).
