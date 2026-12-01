@@ -8,11 +8,11 @@ Projects reserve a block in the two-billion concept_id space (max 2.147b). A blo
 
 | Project    | Block start (bil) | Block end (bil) | Mapping sheet |
 |------------|-------------------|-----------------|---------------|
-| OHDSI GIS  | 2.05150           | 2.05250         | [sheet 1](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1914144239), [sheet 2](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=379331907), [sheet 3](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=9161635) (not yet supported by `build`) |
+| OHDSI GIS  | 2.05150           | 2.05350         | [sheet 1](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1914144239), [sheet 2](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=379331907), [sheet 3](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1153370593), [relationship definitions](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1368411041) |
 | MIMIC4     | 2.06150           | 2.06350         | [sheet](https://docs.google.com/spreadsheets/d/1LgNSwxx7uDjc6hAJb4m6o_6WvVmuBgH5QYzAqeS3aD0/edit?gid=1932813645) |
 | PSYCHIATRY | 2.07150           | 2.07250         | [sheet](https://docs.google.com/spreadsheets/d/1hWFDQ620buxGAZPXDPRHXbs-tz5m3zqEGWBgyCEPYtM/export?format=csv&gid=0) |
 | WAVEFORM   | 2.08150           | 2.08250         | to be confirmed |
-| DICOM      | 2.12800           | 2.12810         | none yet; loaded with `import-legacy` from `legacy/DICOM/Ontology` |
+| DICOM      | 2.12800           | 2.12810         | none (medical imaging); built with `build dicom` from `legacy/DICOM/Ontology` |
 
 ## Requirements
 R with `DatabaseConnector`, `SqlRender`, `yaml` and `jsonlite`, and a JDK (needed by `rJava`). The PostgreSQL JDBC driver is downloaded on first use into `~/.cvb/jdbc` (override with `DATABASECONNECTOR_JAR_FOLDER`). The delta schema defaults to the core schema; set `CVB_SCHEMA` to change it (it may equal `CVB_CORE`; no schemas are created, so it must already exist) (and `CVB_CORE` for the core vocabulary schema). Set `PGSSLMODE=require` for a remote host that needs TLS.
