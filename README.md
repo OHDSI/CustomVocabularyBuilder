@@ -33,7 +33,7 @@ bin/cvb export <project>                 # writes release/<project>/*.csv
 A dry run also uploads `package-<project>`, the full candidate vocabulary for inspection, even if checks fail:
 
 ```
-Mappings/       # the sheet snapshots this run was built from
+Mappings/       # snapshots of the inputs this run was built from
 Ontology/       # the project's delta tables as an apply would leave them
 manifest.json   # build commit, core vocabulary version, checksums and any would-abort reasons
 ```
@@ -45,6 +45,9 @@ One-time setup in the GitHub repo (Settings > Secrets and variables > Actions):
 - **Environment:** Settings > Environments > New environment named `apply`, with yourself under Required reviewers.
 - **Workflow permissions:** Settings > Actions > General > Workflow permissions > Read and write.
 - The database host must accept connections from GitHub-hosted runners.
+
+## Projects without a mapping sheet
+If `project.yml` has no `sheet`, `build` loads the CSVs in `legacy_dir` instead, with the same review files, validation gate and candidate package. Those files are the source of truth: each apply replaces the project's delta rows with them. A build is refused if it would delete a concept or relationship that already exists, so retire one by setting its `invalid_reason`. `import-legacy` remains a one-time load that skips review and validation.
 
 ## How a build works (`sql/build.sql`)
 - Each sheet row is keyed by `(source_vocabulary_id, upper(source_code))`; an existing concept is matched by the sheet's `source_concept_id` first, then by code. Codes over 50 characters are shortened to 39 characters plus a hash suffix.

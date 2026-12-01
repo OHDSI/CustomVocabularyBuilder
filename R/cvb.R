@@ -73,7 +73,8 @@ legacy_files <- c(concept_delta = "concept_delta.csv", concept_relationship_delt
   concept_class_delta = "concept_class_delta.csv", relationship_delta = "relationship_delta.csv",
   source_to_concept_map_delta = "source_to_concept_map.csv", mapping_metadata_delta = "mapping_metadata.csv")
 
-import_legacy <- function(con, id, dir = projects()[[id]]$legacy_dir) {
+# Reads and stages a legacy CSV set; temp tables must be created before the transaction opens.
+stage_legacy <- function(con, id, dir) {
   p <- projects()[[id]]
   data <- lapply(legacy_files, function(f) read.csv(file.path(dir, f), colClasses = "character", na.strings = "", check.names = FALSE))
   names(data$concept_class_delta) <- sub("^oncept_class_id$", "concept_class_id", names(data$concept_class_delta))
@@ -91,12 +92,19 @@ import_legacy <- function(con, id, dir = projects()[[id]]$legacy_dir) {
     temp_table(con, paste0("stage_", t), data[[t]])
     query(con, gsub("@stage", paste0("stage_", t), gsub("@tbl", t, load, fixed = TRUE), fixed = TRUE), id)$stmt
   })
-  in_txn(con, function() for (i in seq_along(data)) {
-    t <- names(data)[i]
-    jx(con, render(sprintf("DELETE FROM @delta.%s WHERE project_id = @project", t), id))
-    if (!is.null(stmts[[i]])) jx(con, stmts[[i]])
-    message(sprintf("%-30s read %6d", t, nrow(data[[t]])))
-  })
+  list(rows = vapply(data, nrow, 1L), stmts = setNames(stmts, names(data)))
+}
+
+# Replaces the project's delta rows with the staged ones.
+load_legacy <- function(con, id, staged) for (t in names(staged$rows)) {
+  jx(con, render(sprintf("DELETE FROM @delta.%s WHERE project_id = @project", t), id))
+  if (!is.null(staged$stmts[[t]])) jx(con, staged$stmts[[t]])
+  message(sprintf("%-30s read %6d", t, staged$rows[[t]]))
+}
+
+import_legacy <- function(con, id, dir = projects()[[id]]$legacy_dir) {
+  staged <- stage_legacy(con, id, dir)
+  in_txn(con, function() load_legacy(con, id, staged))
 }
 
 refresh_views <- function(con, id) {
@@ -138,12 +146,7 @@ run_checks <- function(con, id, out = NULL) {
 failed_checks <- function(res) res$check[res$severity == "error" & res$violations > 0]
 
 export <- function(con, id, out = file.path("release", id)) {
-  dir.create(out, recursive = TRUE, showWarnings = FALSE)
-  for (t in names(legacy_files)) {
-    d <- query(con, sprintf("SELECT * FROM @delta.%s WHERE project_id = @project ORDER BY 2, 3", t), id)
-    utils::write.csv(d[, names(d) != "project_id", drop = FALSE], file.path(out, paste0(t, ".csv")),
-                     row.names = FALSE, na = "")
-  }
+  write_ontology(con, id, out)
   invisible(out)
 }
 
@@ -227,11 +230,8 @@ write_manifest <- function(con, id, dir, sources, aborts) {
   ), file.path(dir, "manifest.json"), auto_unbox = TRUE, pretty = TRUE, na = "null")
 }
 
-build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_deprecate = 0.1) {
-  p <- projects()[[id]]
-  out <- file.path("release", id)
-  pkg <- file.path(out, "package")
-  unlink(pkg, recursive = TRUE)
+# A prepared source is the files it was read from plus `run`, which changes the delta inside the build transaction.
+prepare_sheet <- function(con, id, p, src, out, pkg, max_deprecate) {
   src <- unlist(src)
   sources <- setNames(src, sprintf("mapping_%02d.csv", seq_along(src)))
   if (!is.null(p$relationships)) sources <- c(sources, relationships.csv = p$relationships)
@@ -256,13 +256,47 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
   cl <- if (is.null(p$classes)) c(none = "") else unlist(p$classes)
   temp_table(con, "class_map", data.frame(code_set = names(cl), class_id = unname(cl)))
   temp_table(con, "src_raw", d)
+  list(sources = sources, run = function() jx(con, render(read_sql("sql/build.sql"), id)))
+}
+
+# For a project without a mapping sheet: its legacy_dir CSVs are the source of truth.
+prepare_import <- function(con, id, p, pkg) {
+  if (is.null(p$legacy_dir)) stop("project ", id, " has neither a sheet nor a legacy_dir", call. = FALSE)
+  sources <- setNames(file.path(p$legacy_dir, legacy_files), legacy_files)
+  mapply(snapshot, sources, file.path(pkg, "Mappings", names(sources)))
+  staged <- stage_legacy(con, id, file.path(pkg, "Mappings"))
+  refresh_views(con, id)
+  list(sources = sources, run = function() {
+    jx(con, render(read_sql("sql/import_before.sql"), id))
+    load_legacy(con, id, staged)
+    jx(con, render(read_sql("sql/import_after.sql"), id))
+    for (t in names(staged$rows)) {
+      n <- as.integer(jq(con, render(sprintf("SELECT count(*) AS n FROM @delta.%s WHERE project_id = @project", t), id))$n)
+      if (staged$rows[[t]] > 0) jx(con, sprintf("INSERT INTO summary VALUES ('%s loaded', %d)", t, n))
+      if (t == "concept_delta" && n < staged$rows[[t]])
+        jx(con, sprintf("INSERT INTO abort VALUES ('%d concepts were not loaded: duplicate concept_id, possibly in another project')",
+                        staged$rows[[t]] - n))
+    }
+  })
+}
+
+build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_deprecate = 0.1) {
+  p <- projects()[[id]]
+  if (is.null(p)) stop("unknown project: ", id, call. = FALSE)
+  out <- file.path("release", id)
+  pkg <- file.path(out, "package")
+  unlink(pkg, recursive = TRUE)
+  dir.create(out, recursive = TRUE, showWarnings = FALSE)
+  prep <- if (is.null(src)) prepare_import(con, id, p, pkg) else prepare_sheet(con, id, p, src, out, pkg, max_deprecate)
+  sources <- prep$sources
   in_txn(con, function() {
     jx(con, render("SELECT pg_advisory_xact_lock(hashtext(@project))", id))
-    jx(con, render(read_sql("sql/build.sql"), id))
+    prep$run()
     aborts <- jq(con, "SELECT reason FROM abort")$reason
     if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
     print(jq(con, "SELECT step, n FROM summary ORDER BY step"), row.names = FALSE)
-    print(utils::head(jq(con, "SELECT reason, ord, code FROM src_reject ORDER BY reason, ord"), 10), row.names = FALSE)
+    if (!is.null(src))
+      print(utils::head(jq(con, "SELECT reason, ord, code FROM src_reject ORDER BY reason, ord"), 10), row.names = FALSE)
     rv <- file.path(out, "review"); dir.create(rv, showWarnings = FALSE)
     unlink(file.path(rv, "would_abort.txt"))
     for (f in sort(Sys.glob("sql/review/*.sql")))
