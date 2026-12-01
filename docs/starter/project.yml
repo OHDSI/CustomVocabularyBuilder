@@ -1,0 +1,7 @@
+# Copy this file to projects/<your project id>/project.yml and change the values.
+project_id: example                      # lower case letters, digits and underscores; the same as the folder name
+id_start: 2140000000                     # your reserved block of concept IDs: [id_start, id_end). Pick a free one from the README table
+id_end: 2140100000
+vocabulary: {id: EXAMPLE, name: "Example Vocabulary"}     # id: up to 20 characters
+# sheet: "https://docs.google.com/spreadsheets/d/<sheet id>/export?format=csv&gid=<tab id>"   # add once the sheet is shared by link
+# For a vocabulary that already has published concept IDs, also set legacy_dir (see the guide)

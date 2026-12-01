@@ -175,7 +175,7 @@ merge_aliases <- function(d, file = "") {
   d[, !duplicated(names(d)), drop = FALSE]
 }
 
-read_mapping <- function(src) {
+read_mapping <- function(src, track = FALSE) {
   one <- function(f) {
     d <- read.csv(f, colClasses = "character", na.strings = character(0), check.names = FALSE, encoding = "UTF-8")
     n <- tolower(trimws(names(d)))
@@ -183,7 +183,9 @@ read_mapping <- function(src) {
     names(d) <- n
     d <- merge_aliases(d, f)
     d[setdiff(canon, names(d))] <- NA_character_
-    d[canon]
+    if (!track) return(d[canon])
+    d$src_file <- basename(f); d$src_row <- seq_len(nrow(d)) + 1L   # spreadsheet row: the header is row 1
+    d[c(canon, "src_file", "src_row")]
   }
   do.call(rbind, lapply(unlist(src), one))
 }
@@ -227,7 +229,7 @@ write_ontology <- function(con, id, dir) {
   }
 }
 
-write_manifest <- function(con, id, dir, sources, aborts) {
+write_manifest <- function(con, id, dir, sources, aborts, candidate = TRUE) {
   commit <- Sys.getenv("GITHUB_SHA")
   if (!nzchar(commit)) commit <- tryCatch(system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE)[1],
                                           error = function(e) NA_character_, warning = function(w) NA_character_)
@@ -236,15 +238,17 @@ write_manifest <- function(con, id, dir, sources, aborts) {
   now <- Sys.time()
   jsonlite::write_json(list(
     project = id,
-    release = paste0(id, "-candidate-", format(now, "%Y%m%d-%H%M", tz = "UTC")),
-    status = "candidate from a dry run; not applied",
+    release = if (candidate) paste0(id, "-candidate-", format(now, "%Y%m%d-%H%M", tz = "UTC"))
+              else if (nzchar(Sys.getenv("RELEASE_TAG"))) Sys.getenv("RELEASE_TAG") else paste0(id, "-", format(now, "%Y%m%d-%H%M", tz = "UTC")),
+    status = if (candidate) "candidate from a dry run; not applied" else "release",
     created_utc = format(now, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
     build_commit = commit,
     core_vocabulary_version = jq(con, render("SELECT vocabulary_version FROM @core.vocabulary WHERE vocabulary_id = 'None'"))$vocabulary_version[1],
     would_abort = as.list(aborts),
     inputs = data.frame(file = file.path("Mappings", names(sources)), source = unname(sources),
                         md5 = unname(tools::md5sum(file.path(dir, "Mappings", names(sources))))),
-    outputs = data.frame(file = file.path("Ontology", files("Ontology")), md5 = checksums("Ontology"))
+    outputs = data.frame(file = c(file.path("Ontology", files("Ontology")), file.path("Provenance", files("Provenance"))),
+                         md5 = c(checksums("Ontology"), checksums("Provenance")))
   ), file.path(dir, "manifest.json"), auto_unbox = TRUE, pretty = TRUE, na = "null")
 }
 
@@ -254,7 +258,7 @@ prepare_sheet <- function(con, id, p, src, out, pkg, max_deprecate) {
   sources <- setNames(src, sprintf("mapping_%02d.csv", seq_along(src)))
   if (!is.null(p$relationships)) sources <- c(sources, relationships.csv = p$relationships)
   local <- mapply(snapshot, sources, file.path(pkg, "Mappings", names(sources)))
-  d <- read_mapping(local[seq_along(src)])
+  d <- read_mapping(local[seq_along(src)], track = TRUE)
   d$source_domain <- rename_values(d$source_domain, p$rename$domain)
   d$source_concept_class_id <- rename_values(d$source_concept_class_id, p$rename$class)
   utils::write.csv(d, file.path(out, "mapping_source.csv"), row.names = FALSE, na = "")
@@ -299,6 +303,19 @@ prepare_import <- function(con, id, p, pkg) {
   })
 }
 
+# Every input row with what became of it; the counts add up to the rows read.
+write_row_report <- function(con, dir, also = NULL) {
+  d <- jq(con, "SELECT ord, src_file, src_row, source_code, disposition, reason, source_concept_id, relationship_id, target_concept_id,
+                       author, reviewer, predicate, justification FROM row_report ORDER BY ord")
+  utils::write.csv(d, file.path(dir, "input_rows.csv"), row.names = FALSE, na = "")
+  if (!is.null(also)) { dir.create(also, showWarnings = FALSE, recursive = TRUE); file.copy(file.path(dir, "input_rows.csv"), also, overwrite = TRUE) }
+  n <- as.integer(jq(con, "SELECT count(*) AS n FROM src")$n)
+  stopifnot(nrow(d) == n)
+  tab <- table(paste0(d$disposition, ifelse(is.na(d$reason), "", paste0(" (", d$reason, ")"))))
+  message(sprintf("input rows: %d read, all accounted for in review/input_rows.csv\n%s", n,
+                  paste(sprintf("  %6d %s", as.integer(tab), names(tab)), collapse = "\n")))
+}
+
 build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_deprecate = 0.1) {
   p <- projects()[[id]]
   if (is.null(p)) stop("unknown project: ", id, call. = FALSE)
@@ -320,6 +337,7 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
     unlink(file.path(rv, "would_abort.txt"))
     for (f in sort(Sys.glob("sql/review/*.sql")))
       utils::write.csv(jq(con, render(read_sql(f), id)), file.path(rv, sub("sql$", "csv", basename(f))), row.names = FALSE, na = "")
+    if (!is.null(src)) write_row_report(con, rv, file.path(pkg, "Provenance"))
     failed <- failed_checks(run_checks(con, id, rv))
     if (length(failed)) aborts <- c(aborts, paste("validation failed:", paste(failed, collapse = ", ")))
     if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
@@ -327,11 +345,11 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
       writeLines(aborts, file.path(rv, "would_abort.txt"))
       message(paste("would abort:", aborts, collapse = "\n"))
     }
-    if (dry_run) {
-      write_ontology(con, id, file.path(pkg, "Ontology"))
-      # local file paths are reduced to their names so they are not published
-      write_manifest(con, id, pkg, ifelse(grepl("^https?://", sources), sources, basename(sources)) |> setNames(names(sources)), aborts)
-      message("dry run: rolling back")
-    }
+    # the package is written from the open transaction, so a release holds exactly what is committed
+    write_ontology(con, id, file.path(pkg, "Ontology"))
+    # local file paths are reduced to their names so they are not published
+    write_manifest(con, id, pkg, ifelse(grepl("^https?://", sources), sources, basename(sources)) |> setNames(names(sources)), aborts,
+                   candidate = dry_run)
+    if (dry_run) message("dry run: rolling back")
   }, commit = !dry_run)
 }

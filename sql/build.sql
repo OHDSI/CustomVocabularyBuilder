@@ -1,10 +1,13 @@
-DROP TABLE IF EXISTS pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.old_meta, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
 CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason
   FROM @delta.concept_delta WHERE project_id = @project;
 CREATE TEMP TABLE old_rel AS SELECT concept_id_1, concept_id_2, relationship_id
   FROM @delta.concept_relationship_delta WHERE project_id = @project AND invalid_reason IS NULL;
+
+CREATE TEMP TABLE old_meta AS SELECT mapping_concept_code, confidence, predicate_id, mapping_justification, author_label,
+  reviewer_label, mapping_tool, mapping_tool_version FROM @delta.mapping_metadata_delta WHERE project_id = @project;
 
 -- ids already taken, including metadata ids that have no concept_delta row and custom ids that rows still point at
 CREATE TEMP TABLE reserved AS
@@ -87,7 +90,7 @@ WHERE concept_id IN (SELECT trim(target_concept_id)::integer FROM src_raw WHERE 
 ANALYZE tgt;
 CREATE TEMP TABLE src AS
 WITH raw AS (
-  SELECT ord,
+  SELECT ord, src_file, src_row,
     CASE WHEN length(pg_temp.btrim_ws(source_code)) <= 50 THEN nullif(pg_temp.btrim_ws(source_code), '')
          ELSE left(pg_temp.btrim_ws(source_code), 39) || '_' || substr(md5(upper(pg_temp.btrim_ws(source_code))), 1, 10) END AS code,
     length(pg_temp.btrim_ws(source_code)) > 50 AS shortened,
@@ -101,8 +104,8 @@ WITH raw AS (
     nullif(trim(source_description), '') AS name,
     nullif(nullif(trim(source_description_synonym), ''), '?') AS synonym,
     nullif(trim(relationship_id), '') AS rel,
-    lower(CASE WHEN nullif(trim(predicate_id), '') IS NULL OR trim(predicate_id) ~* '^skos:' THEN nullif(trim(predicate_id), '')
-         ELSE 'skos:' || trim(predicate_id) END) AS predicate,
+    CASE WHEN nullif(trim(predicate_id), '') IS NULL OR trim(predicate_id) ~* '^skos:' THEN nullif(trim(predicate_id), '')
+         ELSE 'skos:' || trim(predicate_id) END AS predicate,
     CASE WHEN trim(target_concept_id) ~ '^[1-9][0-9]*$' THEN trim(target_concept_id)::integer END AS target_id,
     CASE WHEN NOT coalesce(trim(target_concept_id) ~ '^[1-9][0-9]*$', false) THEN nullif(pg_temp.btrim_ws(target_concept_code), '') END AS tcode,
     nullif(trim(target_vocabulary_id), '') AS tvocab_in,
@@ -113,7 +116,7 @@ WITH raw AS (
   FROM src_raw)
 SELECT raw.*, coalesce(raw.tvocab_in, raw.vocabulary_id) AS tvocab, upper(code) AS ckey, t.domain_id AS target_domain, t.concept_code AS target_code,
   t.vocabulary_id AS target_vocabulary, t.standard_concept AS target_std,
-  CASE WHEN target_id IS NULL AND tcode IS NULL THEN NULL ELSE coalesce(rel, CASE predicate
+  CASE WHEN target_id IS NULL AND tcode IS NULL THEN NULL ELSE coalesce(rel, CASE lower(predicate)
     WHEN 'skos:exactmatch' THEN 'Maps to' WHEN 'skos:closematch' THEN 'Maps to'
     WHEN 'skos:broadmatch' THEN 'Is a' WHEN 'skos:narrowmatch' THEN 'Subsumes'
     WHEN 'skos:relatedmatch' THEN CASE t.domain_id WHEN 'Procedure' THEN 'Has asso proc'
@@ -161,8 +164,17 @@ FROM src_ok s
 LEFT JOIN ex e ON e.vocabulary_id = s.vocabulary_id AND e.ckey = s.ckey
 WINDOW p AS (PARTITION BY s.vocabulary_id, s.ckey)
 ORDER BY s.vocabulary_id, s.ckey, s.ord;
+-- continuity: a published code that the sheet gives another id, and a sheet id that belongs to a concept with another code
+CREATE TEMP TABLE id_mismatch AS
+SELECT 'code has a different published id' AS issue, cn.vocabulary_id, cn.code, cn.sheet_id AS sheet_concept_id, cn.concept_id AS published_concept_id,
+  NULL::text AS published_code
+FROM cn WHERE cn.sheet_id >= 2000000000 AND cn.concept_id IS NOT NULL AND cn.sheet_id <> cn.concept_id;
 UPDATE cn SET concept_id = d.concept_id, old_flag = d.standard_concept FROM @delta.concept_delta d
 WHERE d.project_id = @project AND d.concept_id = cn.sheet_id AND d.vocabulary_id = cn.vocabulary_id;
+INSERT INTO id_mismatch
+SELECT 'sheet id belongs to a concept with another code', cn.vocabulary_id, cn.code, cn.sheet_id, d.concept_id, d.concept_code
+FROM cn JOIN @delta.concept_delta d ON d.concept_id = cn.sheet_id AND d.vocabulary_id = cn.vocabulary_id
+WHERE d.project_id = @project AND upper(trim(d.concept_code)) <> cn.ckey;
 -- an existing concept keeps its domain when the sheet gives none; a new one without a domain is rejected
 INSERT INTO summary SELECT 'warning: existing concepts with no domain in the sheet (domain kept)', count(*) FROM cn
 WHERE domain_id IS NULL AND concept_id IS NOT NULL HAVING count(*) > 0;
@@ -350,19 +362,53 @@ WITH x AS (DELETE FROM @delta.concept_ancestor_delta a WHERE a.project_id = @pro
   WHERE w.ancestor_concept_id = a.ancestor_concept_id AND w.descendant_concept_id = a.descendant_concept_id) RETURNING 1)
 INSERT INTO summary SELECT 'ancestors deleted', count(*) FROM x;
 
--- mapping metadata
-WITH m AS (SELECT s.author, s.reviewer, s.confidence, s.predicate, s.justification, s.tool, s.tool_version,
+-- mapping metadata: new mappings are added and corrected author, reviewer, confidence, predicate and justification are applied
+CREATE TEMP TABLE want_meta AS
+SELECT DISTINCT ON (mcode) mcode, confidence, predicate, justification, author, reviewer, tool, tool_version
+FROM (SELECT s.ord, s.author, s.reviewer, s.confidence, s.predicate, s.justification, s.tool, s.tool_version,
     concat(s.code, '|| - ||', s.vocabulary_id, '|| - ||', s.target_code, '|| - ||', s.target_vocabulary) AS mcode
-  FROM src_ok s WHERE s.target_id IS NOT NULL),
-  x AS (INSERT INTO @delta.mapping_metadata_delta
+  FROM src_ok s WHERE s.target_id IS NOT NULL) m
+ORDER BY mcode, ord;
+WITH x AS (INSERT INTO @delta.mapping_metadata_delta
   SELECT @project, (SELECT coalesce(max(mapping_concept_id), 0) FROM @delta.mapping_metadata_delta WHERE project_id = @project)
-         + row_number() OVER (ORDER BY mcode), mcode, confidence, predicate,
-         coalesce(justification, 'semapv:ManualMappingCuration'), (SELECT value FROM cfg WHERE ckey = 'provider'), NULL, author, NULL,
-         reviewer, coalesce(tool, 'Google Sheet Workflow'), tool_version
-  FROM (SELECT DISTINCT ON (mcode) * FROM m ORDER BY mcode) m
-  WHERE NOT EXISTS (SELECT 1 FROM @delta.mapping_metadata_delta d WHERE d.project_id = @project AND d.mapping_concept_code = m.mcode)
+         + row_number() OVER (ORDER BY mcode), mcode, confidence, predicate, coalesce(justification, 'semapv:ManualMappingCuration'),
+         (SELECT value FROM cfg WHERE ckey = 'provider'), NULL, author, NULL, reviewer, coalesce(tool, 'Google Sheet Workflow'), tool_version
+  FROM want_meta w
+  WHERE NOT EXISTS (SELECT 1 FROM @delta.mapping_metadata_delta d WHERE d.project_id = @project AND d.mapping_concept_code = w.mcode)
   RETURNING 1)
 INSERT INTO summary SELECT 'mapping_metadata inserted', count(*) FROM x;
+-- a value the sheet leaves blank does not erase one already published
+WITH x AS (UPDATE @delta.mapping_metadata_delta d SET confidence = coalesce(w.confidence, d.confidence), predicate_id = coalesce(w.predicate, d.predicate_id),
+    mapping_justification = coalesce(w.justification, d.mapping_justification), author_label = coalesce(w.author, d.author_label),
+    reviewer_label = coalesce(w.reviewer, d.reviewer_label), mapping_tool = coalesce(w.tool, d.mapping_tool),
+    mapping_tool_version = coalesce(w.tool_version, d.mapping_tool_version)
+  FROM want_meta w WHERE d.project_id = @project AND d.mapping_concept_code = w.mcode
+    AND (d.confidence, d.predicate_id, d.mapping_justification, d.author_label, d.reviewer_label, d.mapping_tool, d.mapping_tool_version)
+      IS DISTINCT FROM (coalesce(w.confidence, d.confidence), coalesce(w.predicate, d.predicate_id), coalesce(w.justification, d.mapping_justification),
+        coalesce(w.author, d.author_label), coalesce(w.reviewer, d.reviewer_label), coalesce(w.tool, d.mapping_tool), coalesce(w.tool_version, d.mapping_tool_version))
+  RETURNING 1)
+INSERT INTO summary SELECT 'mapping_metadata updated', count(*) FROM x;
+
+-- what became of every input row
+CREATE TEMP TABLE row_report AS
+SELECT s.ord, s.src_file, s.src_row, s.code AS source_code, c.concept_id AS source_concept_id, s.rel_eff AS relationship_id, tt.t AS target_concept_id,
+  s.author, s.reviewer, s.predicate, s.justification,
+  CASE WHEN r.ord IS NOT NULL THEN 'rejected'
+       WHEN ok.ord IS NULL THEN 'duplicate of an earlier row'
+       WHEN c.concept_id IS NULL THEN 'rejected'
+       WHEN s.rel_eff IS NULL THEN 'defines a concept only'
+       WHEN tt.t IS NULL THEN 'defines a concept; target code not found'
+       WHEN EXISTS (SELECT 1 FROM old_rel o WHERE o.concept_id_1 = c.concept_id AND o.concept_id_2 = tt.t AND o.relationship_id = s.rel_eff)
+         THEN 'supports an existing relationship'
+       ELSE 'produces a new relationship' END AS disposition,
+  CASE WHEN r.ord IS NOT NULL THEN r.reason
+       WHEN ok.ord IS NOT NULL AND c.concept_id IS NULL THEN 'concept without domain' END AS reason
+FROM src s
+LEFT JOIN src_reject r ON r.ord = s.ord
+LEFT JOIN src_ok ok ON ok.ord = s.ord
+LEFT JOIN cn c ON c.vocabulary_id = s.vocabulary_id AND c.ckey = s.ckey
+LEFT JOIN LATERAL (SELECT coalesce(s.target_id, (SELECT x.concept_id FROM cn x
+  WHERE s.tcode IS NOT NULL AND x.vocabulary_id = s.tvocab AND x.ckey = upper(s.tcode))) AS t) tt ON true;
 
 UPDATE @delta.vocabulary_delta SET vocabulary_version = current_date::text
 WHERE project_id = @project AND vocabulary_id IN (SELECT id FROM vocabs);

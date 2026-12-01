@@ -1,0 +1,6 @@
+source_code,source_description,source_description_synonym,source_vocabulary_id,source_domain,source_concept_class_id,source_concept_id,predicate_id,relationship_id,confidence,target_concept_id,target_domain_id,author_name,mapping_justification
+EX001,Congestive heart failure (local label),CHF||cardiac failure,EXAMPLE,Condition,,0,skos:exactMatch,,0.95,316139,Condition,Example Author,semapv:ManualMappingCuration
+EX002,HbA1c result (local lab),,EXAMPLE,Measurement,,0,skos:closeMatch,,0.9,3004410,Measurement,Example Author,semapv:ManualMappingCuration
+EX003,Locally defined risk group,,EXAMPLE,Observation,,0,skos:noMatch,,1,0,,Example Author,semapv:ManualMappingCuration
+EX004,Heart failure with preserved ejection fraction (local),,EXAMPLE,Condition,,0,skos:broadMatch,,0.8,316139,Condition,Example Author,semapv:ManualMappingCuration
+EX005,Glycaemic control monitoring (local),,EXAMPLE,Observation,,0,skos:relatedMatch,,0.7,3004410,Measurement,Example Author,semapv:ManualMappingCuration

@@ -30,7 +30,7 @@ bin/cvb export <project>                 # writes release/<project>/*.csv
 ```
 
 ## GitHub Action (review, then apply)
-`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). Before the build, the dry run checks the project's mapping sheets (`check-sheet --db`), prints the problems by sheet and row, and uploads them as `sheet-check-<project>`. Errors there are reported as a warning and don't stop the dry run. If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`.
+`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. Type the project id (any folder under `projects/`; see [adding a vocabulary](docs/adding-a-vocabulary.md)). With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, changed mapping metadata (`metadata_changed.csv`), published codes whose ID differs from the sheet's (`id_continuity.csv`), what became of every input row (`input_rows.csv`: the source file and row, the concept and relationship it produced, its author and reviewer, and whether it produced a relationship, supported an existing one, defined a concept only, duplicated an earlier row or was rejected, with the reason; a copy goes into the package under `Provenance/`), and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). Before the build, the dry run checks the project's mapping sheets (`check-sheet --db`), prints the problems by sheet and row, and uploads them as `sheet-check-<project>`. Errors there are reported as a warning and don't stop the dry run. If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`.
 
 A dry run also uploads `package-<project>`, the full candidate vocabulary for inspection, even if checks fail:
 
@@ -40,7 +40,7 @@ Ontology/       # the project's delta tables as an apply would leave them
 manifest.json   # build commit, core vocabulary version, checksums and any would-abort reasons
 ```
 
- After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing), exports and publishes a release.
+After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing) and publishes a GitHub release. The release zip has the same layout as the candidate package: `Mappings/`, `Ontology/`, `Provenance/` and `manifest.json`.
 
 One-time setup in the GitHub repo (Settings > Secrets and variables > Actions):
 - **Secrets:** `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `CVB_CORE` (the schema that holds the core vocabulary tables). Optional: `CVB_SCHEMA` (defaults to `CVB_CORE`) and `PGSSLMODE` (e.g. `require`).
@@ -134,6 +134,6 @@ The build creates each relationship that doesn't exist yet, with a concept ID fr
 - Re-running is idempotent. Concepts and relationships that disappear from the sheet are deprecated, never deleted; a build that would deprecate more than 10% aborts.
 - Ancestors are the closure of custom `Is a` edges through the core `concept_ancestor`.
 - The validation suite runs inside the build transaction. An error-level failure rolls the build back; a dry run reports it and finishes.
-- `source_to_concept_map`, synonyms (split on `||`) and `mapping_metadata` are derived from the same rows.
+- `source_to_concept_map`, synonyms (split on `||`) and `mapping_metadata` are derived from the same rows. A mapping's metadata (author, reviewer, confidence, predicate, justification, tool) is added the first time it is seen and corrected on later builds; a value the sheet leaves blank does not erase one already published. The predicate keeps the spelling the sheet used.
 
 `sql/checks/` holds the validation suite; each file states its severity on the first line.

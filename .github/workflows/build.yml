@@ -4,10 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       project:
-        description: Project id (folder under projects/)
+        description: Project id, the name of a folder under projects/ (for example gis or mimic4)
         required: true
-        type: choice
-        options: [mimic4, psychiatry, gis, dicom]
+        type: string
       apply:
         description: Apply the reviewed changes to the database and publish a release
         type: boolean
@@ -29,6 +28,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the project exists
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: |
+          if ! [[ "$PROJECT" =~ ^[a-z0-9_]+$ ]] || [ ! -f "projects/$PROJECT/project.yml" ]; then
+            echo "::error::No project '$PROJECT'. Available: $(ls projects | tr '\n' ' ')"
+            exit 1
+          fi
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
@@ -74,6 +81,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check the project exists
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: |
+          if ! [[ "$PROJECT" =~ ^[a-z0-9_]+$ ]] || [ ! -f "projects/$PROJECT/project.yml" ]; then
+            echo "::error::No project '$PROJECT'. Available: $(ls projects | tr '\n' ' ')"
+            exit 1
+          fi
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
@@ -84,10 +99,11 @@ jobs:
       - run: |
           sudo R CMD javareconf
           Rscript -e 'install.packages(c("DatabaseConnector", "SqlRender", "yaml", "jsonlite"))'
+      - name: Choose the release tag
+        run: echo "RELEASE_TAG=${{ inputs.project }}-$(date +%Y%m%d-%H%M)" >> "$GITHUB_ENV"
       - run: bin/cvb build ${{ inputs.project }}
-      - run: bin/cvb export ${{ inputs.project }}
       - name: Publish release artifact
         run: |
-          tag="${{ inputs.project }}-$(date +%Y%m%d-%H%M)"
-          (cd release/${{ inputs.project }} && zip -q ../../${{ inputs.project }}.zip *.csv)
-          gh release create "$tag" ${{ inputs.project }}.zip --title "$tag" --notes "Delta tables for ${{ inputs.project }}"
+          # Mappings/ (the inputs), Ontology/ (the delta tables), Provenance/ (which input row produced what) and manifest.json
+          (cd release/${{ inputs.project }}/package && mkdir -p Provenance && zip -q -r ../../../${{ inputs.project }}.zip Mappings Ontology Provenance manifest.json)
+          gh release create "$RELEASE_TAG" ${{ inputs.project }}.zip --title "$RELEASE_TAG" --notes "Mappings, delta tables and manifest for ${{ inputs.project }}"
