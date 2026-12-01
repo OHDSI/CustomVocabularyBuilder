@@ -181,23 +181,74 @@ check_lengths <- function(con, tbl, d) {
   if (length(bad)) stop("values too long for the core column lengths; add a `rename:` entry in project.yml:\n  ", paste(bad, collapse = "\n  "), call. = FALSE)
 }
 
+# Saves an input exactly as received, so the build reads the same bytes that go into the candidate package.
+snapshot <- function(src, dest) {
+  dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+  old <- options(timeout = max(600, getOption("timeout"))); on.exit(options(old))
+  ok <- if (grepl("^https?://", src)) utils::download.file(src, dest, mode = "wb", quiet = TRUE) == 0
+        else file.copy(src, dest, overwrite = TRUE)
+  if (!ok) stop("could not read ", src, call. = FALSE)
+  dest
+}
+
+# The project's delta tables as they stand in the open transaction, under the legacy Ontology/ file names.
+write_ontology <- function(con, id, dir) {
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  copier <- rJava::.jcall(con@jConnection, "Lorg/postgresql/copy/CopyManager;", "getCopyAPI")
+  for (t in names(legacy_files)) {
+    cols <- jq(con, render(sprintf("SELECT string_agg(quote_ident(column_name), ',' ORDER BY ordinal_position) AS cols
+      FROM information_schema.columns WHERE table_schema = '@delta' AND table_name = '%s' AND column_name <> 'project_id'", t)))$cols
+    sql <- render(sprintf("COPY (SELECT %s FROM @delta.%s WHERE project_id = @project ORDER BY 1, 2, 3) TO STDOUT WITH (FORMAT csv, HEADER)",
+                          cols, t), id)
+    stream <- rJava::.jnew("java/io/FileOutputStream", path.expand(file.path(dir, legacy_files[[t]])))
+    tryCatch(rJava::.jcall(copier, "J", "copyOut", sql, rJava::.jcast(stream, "java/io/OutputStream")),
+             finally = rJava::.jcall(stream, "V", "close"))
+  }
+}
+
+write_manifest <- function(con, id, dir, sources, aborts) {
+  commit <- Sys.getenv("GITHUB_SHA")
+  if (!nzchar(commit)) commit <- tryCatch(system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE)[1],
+                                          error = function(e) NA_character_, warning = function(w) NA_character_)
+  files <- function(sub) sort(list.files(file.path(dir, sub)))
+  checksums <- function(sub) unname(tools::md5sum(file.path(dir, sub, files(sub))))
+  now <- Sys.time()
+  jsonlite::write_json(list(
+    project = id,
+    release = paste0(id, "-candidate-", format(now, "%Y%m%d-%H%M", tz = "UTC")),
+    status = "candidate from a dry run; not applied",
+    created_utc = format(now, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    build_commit = commit,
+    core_vocabulary_version = jq(con, render("SELECT vocabulary_version FROM @core.vocabulary WHERE vocabulary_id = 'None'"))$vocabulary_version[1],
+    would_abort = as.list(aborts),
+    inputs = data.frame(file = file.path("Mappings", names(sources)), source = unname(sources),
+                        md5 = unname(tools::md5sum(file.path(dir, "Mappings", names(sources))))),
+    outputs = data.frame(file = file.path("Ontology", files("Ontology")), md5 = checksums("Ontology"))
+  ), file.path(dir, "manifest.json"), auto_unbox = TRUE, pretty = TRUE, na = "null")
+}
+
 build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_deprecate = 0.1) {
   p <- projects()[[id]]
-  d <- read_mapping(src)
+  out <- file.path("release", id)
+  pkg <- file.path(out, "package")
+  unlink(pkg, recursive = TRUE)
+  src <- unlist(src)
+  sources <- setNames(src, sprintf("mapping_%02d.csv", seq_along(src)))
+  if (!is.null(p$relationships)) sources <- c(sources, relationships.csv = p$relationships)
+  local <- mapply(snapshot, sources, file.path(pkg, "Mappings", names(sources)))
+  d <- read_mapping(local[seq_along(src)])
   d$source_domain <- rename_values(d$source_domain, p$rename$domain)
   d$source_concept_class_id <- rename_values(d$source_concept_class_id, p$rename$class)
-  out <- file.path("release", id)
-  dir.create(out, recursive = TRUE, showWarnings = FALSE)
   utils::write.csv(d, file.path(out, "mapping_source.csv"), row.names = FALSE, na = "")
   d$ord <- seq_len(nrow(d))
   check_lengths(con, "concept_delta", data.frame(domain_id = d$source_domain, concept_class_id = d$source_concept_class_id,
                                                   vocabulary_id = d$source_vocabulary_id))
   refresh_views(con, id)
   vocabs <- if (is.null(p$vocabularies)) list(p$vocabulary) else p$vocabularies
-  cfg <- c(vocabulary = vocabs[[1]]$id, provider = sub("/export.*", "", unlist(src)[1]), max_deprecate = max_deprecate,
+  cfg <- c(vocabulary = vocabs[[1]]$id, provider = sub("/export.*", "", src[1]), max_deprecate = max_deprecate,
            force_vocabulary = isTRUE(p$force_vocabulary))
   temp_table(con, "vocabs", data.frame(ord = seq_along(vocabs), id = vapply(vocabs, `[[`, "", "id"), name = vapply(vocabs, `[[`, "", "name")))
-  rd <- if (is.null(p$relationships)) NULL else read.csv(p$relationships, colClasses = "character", na.strings = character(0), check.names = FALSE)
+  rd <- if (is.null(p$relationships)) NULL else read.csv(local[["relationships.csv"]], colClasses = "character", na.strings = character(0), check.names = FALSE)
   if (is.null(rd)) executeSql(con, "DROP TABLE IF EXISTS rel_defs; CREATE TEMP TABLE rel_defs (relationship_id text, relationship_name text,
     is_hierarchical text, defines_ancestry text, reverse_relationship_id text)", progressBar = FALSE, reportOverallTime = FALSE)
   else temp_table(con, "rel_defs", rd[c("relationship_id", "relationship_name", "is_hierarchical", "defines_ancestry", "reverse_relationship_id")])
@@ -223,6 +274,11 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
       writeLines(aborts, file.path(rv, "would_abort.txt"))
       message(paste("would abort:", aborts, collapse = "\n"))
     }
-    if (dry_run) message("dry run: rolling back")
+    if (dry_run) {
+      write_ontology(con, id, file.path(pkg, "Ontology"))
+      # local file paths are reduced to their names so they are not published
+      write_manifest(con, id, pkg, ifelse(grepl("^https?://", sources), sources, basename(sources)) |> setNames(names(sources)), aborts)
+      message("dry run: rolling back")
+    }
   }, commit = !dry_run)
 }

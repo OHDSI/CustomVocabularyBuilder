@@ -14,7 +14,7 @@ Projects reserve a block in the two-billion concept_id space (max 2.147b). A blo
 | WAVEFORM   | 2.08150           | 2.08250         | to be confirmed |
 
 ## Requirements
-R with `DatabaseConnector`, `SqlRender` and `yaml`, and a JDK (needed by `rJava`). The PostgreSQL JDBC driver is downloaded on first use into `~/.cvb/jdbc` (override with `DATABASECONNECTOR_JAR_FOLDER`). The delta schema defaults to the core schema; set `CVB_SCHEMA` to change it (it may equal `CVB_CORE`; no schemas are created, so it must already exist) (and `CVB_CORE` for the core vocabulary schema). Set `PGSSLMODE=require` for a remote host that needs TLS.
+R with `DatabaseConnector`, `SqlRender`, `yaml` and `jsonlite`, and a JDK (needed by `rJava`). The PostgreSQL JDBC driver is downloaded on first use into `~/.cvb/jdbc` (override with `DATABASECONNECTOR_JAR_FOLDER`). The delta schema defaults to the core schema; set `CVB_SCHEMA` to change it (it may equal `CVB_CORE`; no schemas are created, so it must already exist) (and `CVB_CORE` for the core vocabulary schema). Set `PGSSLMODE=require` for a remote host that needs TLS.
 
 ## Usage
 Connection uses the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` variables; `CVB_CORE` names the core vocabulary schema (default `vocabulary`).
@@ -28,7 +28,17 @@ bin/cvb export <project>                 # writes release/<project>/*.csv
 ```
 
 ## GitHub Action (review, then apply)
-`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`. After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing), exports and publishes a release.
+`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`.
+
+A dry run also uploads `package-<project>`, the full candidate vocabulary for inspection, even if checks fail:
+
+```
+Mappings/       # the sheet snapshots this run was built from
+Ontology/       # the project's delta tables as an apply would leave them
+manifest.json   # build commit, core vocabulary version, checksums and any would-abort reasons
+```
+
+ After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing), exports and publishes a release.
 
 One-time setup in the GitHub repo (Settings > Secrets and variables > Actions):
 - **Secrets:** `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `CVB_CORE` (the schema that holds the core vocabulary tables). Optional: `CVB_SCHEMA` (defaults to `CVB_CORE`) and `PGSSLMODE` (e.g. `require`).

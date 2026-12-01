@@ -36,13 +36,17 @@ jobs:
           java-version: '17'
       - run: |
           sudo R CMD javareconf
-          Rscript -e 'install.packages(c("DatabaseConnector", "SqlRender", "yaml"))'
+          Rscript -e 'install.packages(c("DatabaseConnector", "SqlRender", "yaml", "jsonlite"))'
       - run: bin/cvb init
       - run: bin/cvb build ${{ inputs.project }} --dry-run
       - uses: actions/upload-artifact@v4
         with:
           name: review-${{ inputs.project }}
           path: release/${{ inputs.project }}/review/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ inputs.project }}
+          path: release/${{ inputs.project }}/package/
 
   apply:
     needs: review
@@ -64,7 +68,7 @@ jobs:
           java-version: '17'
       - run: |
           sudo R CMD javareconf
-          Rscript -e 'install.packages(c("DatabaseConnector", "SqlRender", "yaml"))'
+          Rscript -e 'install.packages(c("DatabaseConnector", "SqlRender", "yaml", "jsonlite"))'
       - run: bin/cvb build ${{ inputs.project }}
       - run: bin/cvb export ${{ inputs.project }}
       - name: Publish release artifact
