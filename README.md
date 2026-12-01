@@ -54,6 +54,7 @@ If `project.yml` has no `sheet`, `build` loads the CSVs in `legacy_dir` instead,
 - Each sheet row is keyed by `(source_vocabulary_id, upper(source_code))`; an existing concept is matched by the sheet's `source_concept_id` first, then by code. Codes over 50 characters are shortened to 39 characters plus a hash suffix.
 - Relationships come from the sheet's `relationship_id`; if blank, they fall back to the `predicate_id` (exact/close → `Maps to`, broad → `Is a`, narrow → `Subsumes`, related → a domain-specific relationship).
 - A concept is non-standard when any of its rows is a `Maps to`/`Maps to value`, otherwise standard (with self `Maps to`/`Mapped from`). The flag is set once, when the concept is created.
+- A vocabulary, domain or concept class row with an ID in the project's block but no concept gets a `Metadata` concept.
 - Re-running is idempotent. Concepts and relationships that disappear from the sheet are deprecated, never deleted; a build that would deprecate more than 10% aborts.
 - Ancestors are the closure of custom `Is a` edges through the core `concept_ancestor`.
 - The validation suite runs inside the build transaction. An error-level failure rolls the build back; a dry run reports it and finishes.

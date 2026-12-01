@@ -31,6 +31,20 @@ INSERT INTO @delta.vocabulary_delta
 SELECT @project, id, name, 'OMOP generated', current_date::text, concept_id FROM new_vocab;
 DROP TABLE new_vocab;
 
+-- concepts for vocabulary, domain and class rows whose id in this project's block has no concept
+-- (the code is the row's id, so codes stay unique within the metadata vocabulary)
+WITH m (concept_id, name, vocabulary_id, code) AS (
+  SELECT vocabulary_concept_id, vocabulary_name, 'Vocabulary', vocabulary_id FROM @delta.vocabulary_delta WHERE project_id = @project
+  UNION ALL SELECT domain_concept_id, domain_name, 'Domain', domain_id FROM @delta.domain_delta WHERE project_id = @project
+  UNION ALL SELECT concept_class_concept_id, concept_class_name, 'Concept Class', concept_class_id
+    FROM @delta.concept_class_delta WHERE project_id = @project),
+x AS (INSERT INTO @delta.concept_delta
+  SELECT @project, m.concept_id, m.name, 'Metadata', m.vocabulary_id, m.vocabulary_id, NULL, m.code, current_date, '2099-12-31', NULL
+  FROM m JOIN @delta.project r ON r.project_id = @project AND m.concept_id >= r.id_start AND m.concept_id < r.id_end
+  WHERE NOT EXISTS (SELECT 1 FROM @views.concept c WHERE c.concept_id = m.concept_id)
+  ON CONFLICT (concept_id) DO NOTHING RETURNING 1)
+INSERT INTO summary SELECT 'metadata concepts created', count(*) FROM x HAVING count(*) > 0;
+
 -- custom relationship definitions (a reverse is generated when the sheet does not define it)
 CREATE TEMP TABLE new_rel AS
 WITH d AS (
