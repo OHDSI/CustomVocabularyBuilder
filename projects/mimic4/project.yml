@@ -1,6 +1,8 @@
 project_id: mimic4
 id_start: 2061500000
 id_end: 2063500000
+# standard ids count down from above this point, non-standard ids count up below it (default: middle of the block)
+id_split: 2062000000
 legacy_dir: legacy/MIMIC/Ontology
 vocabulary: {id: MIMIC4, name: "MIMIC4 Custom Terminology"}
 sheet: "https://docs.google.com/spreadsheets/d/1LgNSwxx7uDjc6hAJb4m6o_6WvVmuBgH5QYzAqeS3aD0/export?format=csv&gid=1932813645"

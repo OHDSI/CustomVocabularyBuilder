@@ -8,7 +8,7 @@ Projects reserve a block in the two-billion concept_id space (max 2.147b). A blo
 
 | Project    | Block start (bil) | Block end (bil) | Mapping sheet |
 |------------|-------------------|-----------------|---------------|
-| OHDSI GIS  | 2.05150           | 2.05350         | [sheet 1](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1914144239), [sheet 2](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=379331907), [sheet 3](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1153370593), [relationship definitions](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1368411041) |
+| OHDSI GIS  | 2.05150           | 2.05250         | [sheet 1](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1914144239), [sheet 2](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=379331907), [sheet 3](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1153370593), [relationship definitions](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1368411041) |
 | MIMIC4     | 2.06150           | 2.06350         | [sheet](https://docs.google.com/spreadsheets/d/1LgNSwxx7uDjc6hAJb4m6o_6WvVmuBgH5QYzAqeS3aD0/edit?gid=1932813645) |
 | PSYCHIATRY | 2.07150           | 2.07250         | [sheet](https://docs.google.com/spreadsheets/d/1hWFDQ620buxGAZPXDPRHXbs-tz5m3zqEGWBgyCEPYtM/export?format=csv&gid=0) |
 | WAVEFORM   | 2.08150           | 2.08250         | to be confirmed |
@@ -50,8 +50,74 @@ One-time setup in the GitHub repo (Settings > Secrets and variables > Actions):
 ## Projects without a mapping sheet
 If `project.yml` has no `sheet`, `build` loads the CSVs in `legacy_dir` instead, with the same review files, validation gate and candidate package. Those files are the source of truth: each apply replaces the project's delta rows with them. A build is refused if it would delete a concept or relationship that already exists, so retire one by setting its `invalid_reason`. `import-legacy` remains a one-time load that skips review and validation.
 
+## Mapping sheets
+`sheet` in `project.yml` is a CSV export URL, or a list of them for a vocabulary kept on several tabs or sheets. Use one URL per tab:
+
+```
+https://docs.google.com/spreadsheets/d/<sheet id>/export?format=csv&gid=<tab id>
+```
+
+**Share each sheet with "Anyone with the link can view".** The build downloads the CSV without signing in, so it can't read a private sheet.
+
+The tabs are read in the order listed and their rows are combined, so rows for the same code may sit on different tabs. Where they disagree on a concept's name, domain or class, the earliest row that is not rejected wins. Domain and class are set when a concept is created; later differences are listed in `concepts_changed.csv` but not applied.
+
+Headers are matched ignoring case and surrounding spaces. Other columns are ignored, and a missing column is treated as blank.
+
+| Column | Use |
+|---|---|
+| `source_code` | Required. Identifies the concept within its vocabulary, ignoring case |
+| `source_description` | Required. Concept name |
+| `source_description_synonym` | Synonyms, separated by `\|\|` |
+| `source_concept_id` | ID of an existing custom concept, if known |
+| `source_vocabulary_id` | Defaults to the project's first vocabulary |
+| `source_domain` (or `source_domain_id`) | If blank, the domain of a target concept is used. A concept left without a domain is skipped |
+| `source_concept_class_id` | If blank, taken from `classes` using `source_code_set`, otherwise `Suppl Concept` |
+| `source_code_set` | Key into `classes` |
+| `target_concept_id` | Target in the core vocabulary or among the project's existing concepts; blank or `0` means none |
+| `target_concept_code`, `target_vocabulary_id` | Alternative when there is no target ID: the code of another concept in the same build. The vocabulary defaults to the source vocabulary |
+| `relationship_id`, `predicate_id` | The relationship to the target (see below) |
+| `confidence`, `author_label` (or `author_name`), `reviewer_label` (or `reviewer_name`), `mapping_justification`, `mapping_tool`, `mapping_tool_version` | Copied to `mapping_metadata` for rows with a `target_concept_id` |
+
+`source_concept_code` is also accepted for `source_code`. Rows with a blank code or description, a target ID that can't be found, or a missing or unknown relationship are rejected. The build summary counts them by reason and prints the first few.
+
+## Project settings (`project.yml`)
+| Key | Use |
+|---|---|
+| `project_id`, `id_start`, `id_end` | Project name and reserved ID block |
+| `id_split` | Optional. The point that separates the two ID counts; defaults to the middle of the block |
+| `vocabulary` or `vocabularies` | `{id, name}`, or a list of them. The first is the default |
+| `force_vocabulary` | `true` puts every row in the first vocabulary, whatever the sheet says |
+| `sheet` | Mapping sheet URL or list of URLs |
+| `relationships` | URL of a custom relationship definitions tab |
+| `classes` | Map from `source_code_set` to concept class |
+| `rename` | Shorter replacements for long domain and class names |
+| `legacy_dir` | Existing delta CSVs, used by `import-legacy` and by projects without a sheet |
+
+### Renaming long names
+Domain and class IDs are limited by the core table column lengths (20 characters in the standard OMOP schema). A build or import with a longer value stops and lists it. Fix it in the sheet, or map it in `project.yml`:
+
+```yaml
+rename:
+  domain:
+    Environmental Feature: Environment Feature
+  class:
+    Geometry Relationship: Geometry Relation
+```
+
+Names must match exactly. The replacement is applied to the sheet's domain and class columns, and to the legacy CSVs when they are loaded; the sheet itself is not changed. Renaming does not create a domain or class: it must already exist in the core or the project's delta tables.
+
+### Custom relationships
+To use relationships that the core vocabulary lacks, add a tab with these columns and set its CSV export URL as `relationships`:
+
+```
+relationship_id,relationship_name,is_hierarchical,defines_ancestry,reverse_relationship_id
+```
+
+The build creates each relationship that doesn't exist yet, with a concept ID from the project's block. If the reverse has no row of its own, it is created with the ID as its name and the same flags. Editing the definition of an existing relationship has no effect. Ancestors are derived only from `Is a`, whatever `defines_ancestry` says.
+
 ## How a build works (`sql/build.sql`)
 - Each sheet row is keyed by `(source_vocabulary_id, upper(source_code))`; an existing concept is matched by the sheet's `source_concept_id` first, then by code. Codes over 50 characters are shortened to 39 characters plus a hash suffix.
+- New non-standard concepts get IDs counting up from the bottom of the block and new standard concepts count down from the top. Non-standard IDs continue from the highest one below `id_split`, standard IDs continue from the lowest one at or above it, and both skip IDs that existing rows use or point at. An empty block starts standard IDs 101 below the end. A build is refused when fewer than 100 IDs remain between the two counts.
 - Relationships come from the sheet's `relationship_id`; if blank, they fall back to the `predicate_id` (exact/close → `Maps to`, broad → `Is a`, narrow → `Subsumes`, related → a domain-specific relationship).
 - A concept is non-standard when any of its rows is a `Maps to`/`Maps to value`, otherwise standard (with self `Maps to`/`Mapped from`). The flag is set once, when the concept is created.
 - A vocabulary, domain or concept class row with an ID in the project's block but no concept gets a `Metadata` concept.

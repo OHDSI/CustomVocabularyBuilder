@@ -6,13 +6,22 @@ CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, 
 CREATE TEMP TABLE old_rel AS SELECT concept_id_1, concept_id_2, relationship_id
   FROM @delta.concept_relationship_delta WHERE project_id = @project AND invalid_reason IS NULL;
 
--- ids already taken, including metadata ids that have no concept_delta row
+-- ids already taken, including metadata ids that have no concept_delta row and custom ids that rows still point at
 CREATE TEMP TABLE reserved AS
 SELECT concept_id FROM @delta.concept_delta
 UNION SELECT vocabulary_concept_id FROM @delta.vocabulary_delta
 UNION SELECT domain_concept_id FROM @delta.domain_delta
 UNION SELECT concept_class_concept_id FROM @delta.concept_class_delta
-UNION SELECT relationship_concept_id FROM @delta.relationship_delta;
+UNION SELECT relationship_concept_id FROM @delta.relationship_delta
+UNION SELECT x.id FROM (
+  SELECT concept_id_1 AS id FROM @delta.concept_relationship_delta
+  UNION ALL SELECT concept_id_2 FROM @delta.concept_relationship_delta
+  UNION ALL SELECT concept_id FROM @delta.concept_synonym_delta
+  UNION ALL SELECT ancestor_concept_id FROM @delta.concept_ancestor_delta
+  UNION ALL SELECT descendant_concept_id FROM @delta.concept_ancestor_delta
+  UNION ALL SELECT source_concept_id FROM @delta.source_to_concept_map_delta
+  UNION ALL SELECT target_concept_id FROM @delta.source_to_concept_map_delta) x
+WHERE x.id >= 2000000000;
 
 -- vocabulary bootstrap: free ids counting down from the end of the block
 CREATE TEMP TABLE new_vocab AS
@@ -142,7 +151,7 @@ SELECT DISTINCT ON (s.vocabulary_id, s.ckey) s.vocabulary_id, s.ckey, s.code, le
   coalesce(s.domain_id, first_value(s.target_domain) OVER w) AS domain_id,
   coalesce(s.class_id, (SELECT m.class_id FROM class_map m WHERE m.code_set = s.code_set), 'Suppl Concept') AS class_id,
   max(s.synonym) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS synonym,
-  bool_or(s.rel_eff IN ('Maps to', 'Maps to value')) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS maps,
+  bool_or(coalesce(s.rel_eff IN ('Maps to', 'Maps to value'), false)) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS maps,
   min(s.sheet_id) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS sheet_id,
   e.concept_id, e.standard_concept AS old_flag
 FROM src_ok s
@@ -158,24 +167,50 @@ CREATE TEMP TABLE keys AS SELECT DISTINCT vocabulary_id, ckey FROM src WHERE cod
 ANALYZE cn;
 ANALYZE keys;
 
+ALTER TABLE cn ADD COLUMN is_new boolean, ADD COLUMN std boolean;
+UPDATE cn SET is_new = (concept_id IS NULL);
+UPDATE cn SET std = CASE WHEN is_new THEN NOT maps ELSE coalesce(old_flag = 'S', false) END;
+
+-- new ids: non-standard concepts count up from the bottom of the block and standard concepts count down from the top,
+-- each continuing from the last id used on its side of id_split
 CREATE TEMP TABLE id_base AS
-SELECT coalesce(max(d.concept_id), r.id_start - 1) AS hi, r.id_end AS lim FROM @delta.project r
-LEFT JOIN @delta.concept_delta d ON d.project_id = r.project_id AND d.domain_id <> 'Metadata'
- AND d.concept_id BETWEEN r.id_start AND r.id_end - 1
-WHERE r.project_id = @project GROUP BY r.id_start, r.id_end;
-WITH x AS (SELECT vocabulary_id, ckey, row_number() OVER (ORDER BY vocabulary_id, ckey) AS rn FROM cn WHERE concept_id IS NULL),
+SELECT r.id_start, r.id_end,
+  coalesce(max(d.concept_id) FILTER (WHERE d.standard_concept IS DISTINCT FROM 'S' AND d.concept_id < s.split), r.id_start - 1) AS ns_last,
+  coalesce(min(d.concept_id) FILTER (WHERE d.standard_concept = 'S' AND d.concept_id >= s.split), r.id_end - 100) AS s_last
+FROM @delta.project r
+CROSS JOIN (SELECT value::integer AS split FROM cfg WHERE ckey = 'id_split') s
+LEFT JOIN @delta.concept_delta d ON d.project_id = r.project_id AND d.concept_id BETWEEN r.id_start AND r.id_end - 1
+ AND d.concept_class_id NOT IN ('Vocabulary', 'Domain', 'Concept Class', 'Relationship')
+WHERE r.project_id = @project GROUP BY r.id_start, r.id_end, s.split;
+ANALYZE reserved;
+
+WITH x AS (SELECT vocabulary_id, ckey, row_number() OVER (ORDER BY vocabulary_id, ckey) AS rn FROM cn WHERE is_new AND NOT std),
 free AS (
   SELECT g AS concept_id, row_number() OVER (ORDER BY g) AS rn FROM id_base b,
-    LATERAL generate_series(b.hi + 1, (b.hi + 1 + (SELECT count(*) FROM x) + (SELECT count(*) FROM reserved))::integer) g
+    LATERAL generate_series(b.ns_last + 1,
+      least(b.id_end - 1, b.ns_last + (SELECT count(*) FROM x) + (SELECT count(*) FROM reserved))::integer) g
   WHERE NOT EXISTS (SELECT 1 FROM reserved r WHERE r.concept_id = g))
 UPDATE cn SET concept_id = free.concept_id
 FROM x JOIN free USING (rn)
-WHERE cn.vocabulary_id = x.vocabulary_id AND cn.ckey = x.ckey AND cn.concept_id IS NULL;
-INSERT INTO abort SELECT 'id block exhausted' FROM id_base WHERE (SELECT max(concept_id) FROM cn) >= lim - 100;
-ALTER TABLE cn ADD COLUMN is_new boolean;
-UPDATE cn SET is_new = (old_flag IS NULL AND NOT EXISTS (SELECT 1 FROM @delta.concept_delta d WHERE d.concept_id = cn.concept_id));
-ALTER TABLE cn ADD COLUMN std boolean;
-UPDATE cn SET std = CASE WHEN is_new THEN NOT maps ELSE coalesce(old_flag = 'S', false) END;
+WHERE cn.vocabulary_id = x.vocabulary_id AND cn.ckey = x.ckey;
+INSERT INTO reserved SELECT concept_id FROM cn WHERE is_new AND concept_id IS NOT NULL;
+
+WITH x AS (SELECT vocabulary_id, ckey, row_number() OVER (ORDER BY vocabulary_id, ckey) AS rn FROM cn WHERE is_new AND std),
+free AS (
+  SELECT g AS concept_id, row_number() OVER (ORDER BY g DESC) AS rn FROM id_base b,
+    LATERAL generate_series(b.s_last - 1,
+      greatest(b.id_start, b.s_last - (SELECT count(*) FROM x) - (SELECT count(*) FROM reserved))::integer, -1) g
+  WHERE NOT EXISTS (SELECT 1 FROM reserved r WHERE r.concept_id = g))
+UPDATE cn SET concept_id = free.concept_id
+FROM x JOIN free USING (rn)
+WHERE cn.vocabulary_id = x.vocabulary_id AND cn.ckey = x.ckey;
+
+-- the block is full when fewer than 100 ids are left between the two counts
+INSERT INTO abort SELECT 'id block exhausted' FROM id_base b
+WHERE least(b.s_last, (SELECT min(concept_id) FROM cn WHERE is_new AND std))
+    - greatest(b.ns_last, (SELECT max(concept_id) FROM cn WHERE is_new AND NOT std)) <= 100
+   OR EXISTS (SELECT 1 FROM cn WHERE concept_id IS NULL);
+DELETE FROM cn WHERE concept_id IS NULL;
 
 WITH x AS (INSERT INTO @delta.concept_delta
   SELECT @project, concept_id, name, domain_id, vocabulary_id, class_id, CASE WHEN std THEN 'S' END, code,

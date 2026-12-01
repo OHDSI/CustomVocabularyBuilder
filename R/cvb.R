@@ -246,7 +246,8 @@ prepare_sheet <- function(con, id, p, src, out, pkg, max_deprecate) {
   refresh_views(con, id)
   vocabs <- if (is.null(p$vocabularies)) list(p$vocabulary) else p$vocabularies
   cfg <- c(vocabulary = vocabs[[1]]$id, provider = sub("/export.*", "", src[1]), max_deprecate = max_deprecate,
-           force_vocabulary = isTRUE(p$force_vocabulary))
+           force_vocabulary = isTRUE(p$force_vocabulary),
+           id_split = if (is.null(p$id_split)) p$id_start + (p$id_end - p$id_start) %/% 2L else p$id_split)
   temp_table(con, "vocabs", data.frame(ord = seq_along(vocabs), id = vapply(vocabs, `[[`, "", "id"), name = vapply(vocabs, `[[`, "", "name")))
   rd <- if (is.null(p$relationships)) NULL else read.csv(local[["relationships.csv"]], colClasses = "character", na.strings = character(0), check.names = FALSE)
   if (is.null(rd)) executeSql(con, "DROP TABLE IF EXISTS rel_defs; CREATE TEMP TABLE rel_defs (relationship_id text, relationship_name text,
