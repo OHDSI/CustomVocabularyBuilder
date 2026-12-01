@@ -155,15 +155,33 @@ canon <- c("source_code", "source_code_set", "source_domain", "source_vocabulary
   "target_concept_code", "target_vocabulary_id",
   "confidence", "author_label", "reviewer_label", "mapping_justification", "mapping_tool", "mapping_tool_version")
 alias <- c(source_domain_id = "source_domain", reviewer_name = "reviewer_label", author_name = "author_label",
-           source_concept_code = "source_code")
+           source_concept_code = "source_code", subject_id = "source_code", subject_label = "source_description",
+           source_system = "source_code_set", source_concept_class = "source_concept_class_id",
+           object_id = "target_concept_id", object_label = "target_concept_name")
+
+# Columns that end up with the same name (e.g. `source_domain` and `source_domain_id`) are merged. A blank cell takes the
+# other column's value, and two different values stop the build instead of one silently winning.
+merge_aliases <- function(d, file = "") {
+  for (nm in unique(names(d)[duplicated(names(d))])) {
+    cols <- d[names(d) == nm]
+    v <- as.matrix(cols); v[trimws(v) == ""] <- NA
+    clash <- which(apply(v, 1, function(x) length(unique(x[!is.na(x)])) > 1))
+    if (length(clash))
+      stop(sprintf("%s: columns %s are both supplied as `%s` and disagree on row%s %s", basename(file),
+                   paste(sQuote(unique(names(d)[names(d) == nm]), FALSE), collapse = " and "), nm,
+                   if (length(clash) > 1) "s" else "", paste(utils::head(clash + 1L, 5), collapse = ", ")), call. = FALSE)
+    d[[which(names(d) == nm)[1]]] <- apply(v, 1, function(x) if (all(is.na(x))) "" else x[!is.na(x)][1])
+  }
+  d[, !duplicated(names(d)), drop = FALSE]
+}
 
 read_mapping <- function(src) {
   one <- function(f) {
     d <- read.csv(f, colClasses = "character", na.strings = character(0), check.names = FALSE, encoding = "UTF-8")
     n <- tolower(trimws(names(d)))
     n <- ifelse(n %in% names(alias), alias[n], n)
-    d <- d[, !duplicated(n), drop = FALSE]
-    names(d) <- n[!duplicated(n)]
+    names(d) <- n
+    d <- merge_aliases(d, f)
     d[setdiff(canon, names(d))] <- NA_character_
     d[canon]
   }

@@ -82,7 +82,7 @@ DROP TABLE new_rel;
 CREATE OR REPLACE FUNCTION pg_temp.btrim_ws(t text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT regexp_replace(t, ''^\s+|\s+$'', '''', ''g'')';
 ANALYZE src_raw;
 CREATE TEMP TABLE tgt AS
-SELECT concept_id, domain_id, concept_code, vocabulary_id FROM @views.concept
+SELECT concept_id, domain_id, concept_code, vocabulary_id, standard_concept FROM @views.concept
 WHERE concept_id IN (SELECT trim(target_concept_id)::integer FROM src_raw WHERE trim(target_concept_id) ~ '^[1-9][0-9]*$');
 ANALYZE tgt;
 CREATE TEMP TABLE src AS
@@ -111,13 +111,13 @@ WITH raw AS (
     nullif(trim(mapping_tool), '') AS tool, nullif(trim(mapping_tool_version), '') AS tool_version
   FROM src_raw)
 SELECT raw.*, coalesce(raw.tvocab_in, raw.vocabulary_id) AS tvocab, upper(code) AS ckey, t.domain_id AS target_domain, t.concept_code AS target_code,
-  t.vocabulary_id AS target_vocabulary,
+  t.vocabulary_id AS target_vocabulary, t.standard_concept AS target_std,
   CASE WHEN target_id IS NULL AND tcode IS NULL THEN NULL ELSE coalesce(rel, CASE predicate
     WHEN 'skos:exactmatch' THEN 'Maps to' WHEN 'skos:closematch' THEN 'Maps to'
     WHEN 'skos:broadmatch' THEN 'Is a' WHEN 'skos:narrowmatch' THEN 'Subsumes'
     WHEN 'skos:relatedmatch' THEN CASE t.domain_id WHEN 'Procedure' THEN 'Has asso proc'
       WHEN 'Condition' THEN 'Has asso finding' WHEN 'Measurement' THEN 'Has measurement'
-      WHEN 'Observation' THEN 'Has relat context' WHEN 'Visit' THEN 'Has asso visit' END END) END AS rel_eff,
+      WHEN 'Observation' THEN 'Has relat context' WHEN 'Device' THEN 'Has relat context' WHEN 'Visit' THEN 'Has asso visit' END END) END AS rel_eff,
   (t.concept_id IS NOT NULL) AS target_found
 FROM raw LEFT JOIN tgt t ON t.concept_id = raw.target_id;
 
@@ -148,7 +148,9 @@ ORDER BY vocabulary_id, upper(trim(concept_code)), concept_id;
 ANALYZE ex;
 CREATE TEMP TABLE cn AS
 SELECT DISTINCT ON (s.vocabulary_id, s.ckey) s.vocabulary_id, s.ckey, s.code, left(s.name, 255) AS name,
-  coalesce(s.domain_id, first_value(s.target_domain) OVER w) AS domain_id,
+  -- the sheet's domain, else the target's domain when the concept has exactly one Maps to / Maps to value and it is a plain Maps to a Standard concept
+  coalesce(s.domain_id, CASE WHEN count(*) FILTER (WHERE s.rel_eff IN ('Maps to', 'Maps to value')) OVER p = 1
+    THEN max(CASE WHEN s.rel_eff = 'Maps to' AND s.target_std = 'S' THEN s.target_domain END) OVER p END) AS domain_id,
   coalesce(s.class_id, (SELECT m.class_id FROM class_map m WHERE m.code_set = s.code_set), 'Suppl Concept') AS class_id,
   max(s.synonym) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS synonym,
   bool_or(coalesce(s.rel_eff IN ('Maps to', 'Maps to value'), false)) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS maps,
@@ -156,20 +158,26 @@ SELECT DISTINCT ON (s.vocabulary_id, s.ckey) s.vocabulary_id, s.ckey, s.code, le
   e.concept_id, e.standard_concept AS old_flag
 FROM src_ok s
 LEFT JOIN ex e ON e.vocabulary_id = s.vocabulary_id AND e.ckey = s.ckey
-WINDOW w AS (PARTITION BY s.vocabulary_id, s.ckey ORDER BY (s.target_domain IS NULL), s.ord)
+WINDOW p AS (PARTITION BY s.vocabulary_id, s.ckey)
 ORDER BY s.vocabulary_id, s.ckey, s.ord;
-INSERT INTO summary SELECT 'rejected: concept without domain', count(*) FROM cn WHERE domain_id IS NULL HAVING count(*) > 0;
-DELETE FROM cn WHERE domain_id IS NULL;
-
 UPDATE cn SET concept_id = d.concept_id, old_flag = d.standard_concept FROM @delta.concept_delta d
 WHERE d.project_id = @project AND d.concept_id = cn.sheet_id AND d.vocabulary_id = cn.vocabulary_id;
+-- an existing concept keeps its domain when the sheet gives none; a new one without a domain is rejected
+INSERT INTO summary SELECT 'warning: existing concepts with no domain in the sheet (domain kept)', count(*) FROM cn
+WHERE domain_id IS NULL AND concept_id IS NOT NULL HAVING count(*) > 0;
+UPDATE cn SET domain_id = d.domain_id FROM @delta.concept_delta d
+WHERE cn.domain_id IS NULL AND cn.concept_id = d.concept_id;
+INSERT INTO summary SELECT 'rejected: concept without domain', count(*) FROM cn WHERE domain_id IS NULL HAVING count(*) > 0;
+DELETE FROM cn WHERE domain_id IS NULL;
 CREATE TEMP TABLE keys AS SELECT DISTINCT vocabulary_id, ckey FROM src WHERE code IS NOT NULL;
 ANALYZE cn;
 ANALYZE keys;
 
-ALTER TABLE cn ADD COLUMN is_new boolean, ADD COLUMN std boolean;
+ALTER TABLE cn ADD COLUMN is_new boolean, ADD COLUMN react boolean, ADD COLUMN std boolean;
 UPDATE cn SET is_new = (concept_id IS NULL);
-UPDATE cn SET std = CASE WHEN is_new THEN NOT maps ELSE coalesce(old_flag = 'S', false) END;
+-- a deprecated concept loses its standard flag, so one that comes back gets the flag from its mappings again
+UPDATE cn SET react = EXISTS (SELECT 1 FROM @delta.concept_delta d WHERE d.concept_id = cn.concept_id AND d.invalid_reason IS NOT NULL);
+UPDATE cn SET std = CASE WHEN is_new OR react THEN NOT maps ELSE coalesce(old_flag = 'S', false) END;
 
 -- new ids: non-standard concepts count up from the bottom of the block and standard concepts count down from the top,
 -- each continuing from the last id used on its side of id_split
@@ -217,12 +225,13 @@ WITH x AS (INSERT INTO @delta.concept_delta
          current_date, '2099-12-31', NULL FROM cn WHERE is_new RETURNING 1)
 INSERT INTO summary SELECT 'concepts inserted', count(*) FROM x;
 
-WITH x AS (UPDATE @delta.concept_delta d SET concept_name = cn.name, invalid_reason = NULL, valid_end_date = '2099-12-31'
+WITH x AS (UPDATE @delta.concept_delta d SET concept_name = cn.name, valid_end_date = '2099-12-31',
+    standard_concept = CASE WHEN d.invalid_reason IS NULL THEN d.standard_concept WHEN cn.std THEN 'S' END, invalid_reason = NULL
   FROM cn WHERE d.concept_id = cn.concept_id AND NOT cn.is_new
    AND (d.concept_name IS DISTINCT FROM cn.name OR d.invalid_reason IS NOT NULL) RETURNING 1)
 INSERT INTO summary SELECT 'concepts updated or reactivated', count(*) FROM x;
 
-WITH x AS (UPDATE @delta.concept_delta d SET invalid_reason = 'D', valid_end_date = greatest(valid_start_date, current_date - 1)
+WITH x AS (UPDATE @delta.concept_delta d SET invalid_reason = 'D', standard_concept = NULL, valid_end_date = greatest(valid_start_date, current_date - 1)
   WHERE d.project_id = @project AND d.invalid_reason IS NULL AND d.domain_id <> 'Metadata'
     AND d.concept_id NOT IN (SELECT concept_id FROM cn WHERE concept_id IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM keys k WHERE k.vocabulary_id = d.vocabulary_id AND k.ckey = upper(trim(d.concept_code)))

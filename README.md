@@ -70,7 +70,7 @@ Headers are matched ignoring case and surrounding spaces. Other columns are igno
 | `source_description_synonym` | Synonyms, separated by `\|\|` |
 | `source_concept_id` | ID of an existing custom concept, if known |
 | `source_vocabulary_id` | Defaults to the project's first vocabulary |
-| `source_domain` (or `source_domain_id`) | If blank, the domain of a target concept is used. A concept left without a domain is skipped |
+| `source_domain` (or `source_domain_id`) | If blank, a concept with exactly one `Maps to` or `Maps to value`, a plain `Maps to` a Standard concept, takes that target's domain; other relationship types never provide one. An existing concept keeps its domain (with a warning in the build summary); a new concept left without a domain is skipped |
 | `source_concept_class_id` | If blank, taken from `classes` using `source_code_set`, otherwise `Suppl Concept` |
 | `source_code_set` | Key into `classes` |
 | `target_concept_id` | Target in the core vocabulary or among the project's existing concepts; blank or `0` means none |
@@ -78,7 +78,7 @@ Headers are matched ignoring case and surrounding spaces. Other columns are igno
 | `relationship_id`, `predicate_id` | The relationship to the target (see below) |
 | `confidence`, `author_label` (or `author_name`), `reviewer_label` (or `reviewer_name`), `mapping_justification`, `mapping_tool`, `mapping_tool_version` | Copied to `mapping_metadata` for rows with a `target_concept_id` |
 
-`source_concept_code` is also accepted for `source_code`. Rows with a blank code or description, a target ID that can't be found, or a missing or unknown relationship are rejected. The build summary counts them by reason and prints the first few.
+These alternative column names are also accepted: `source_concept_code` and `subject_id` for `source_code`; `subject_label` for `source_description`; `source_system` for `source_code_set`; `source_concept_class` for `source_concept_class_id`; `object_id` for `target_concept_id`. If both names of a pair are present, a blank cell takes the other column's value and two different values stop the build. Rows with a blank code or description, a target ID that can't be found, or a missing or unknown relationship are rejected. The build summary counts them by reason and prints the first few.
 
 ## Project settings (`project.yml`)
 | Key | Use |
@@ -118,8 +118,8 @@ The build creates each relationship that doesn't exist yet, with a concept ID fr
 ## How a build works (`sql/build.sql`)
 - Each sheet row is keyed by `(source_vocabulary_id, upper(source_code))`; an existing concept is matched by the sheet's `source_concept_id` first, then by code. Codes over 50 characters are shortened to 39 characters plus a hash suffix.
 - New non-standard concepts get IDs counting up from the bottom of the block and new standard concepts count down from the top. Non-standard IDs continue from the highest one below `id_split`, standard IDs continue from the lowest one at or above it, and both skip IDs that existing rows use or point at. An empty block starts standard IDs 101 below the end. A build is refused when fewer than 100 IDs remain between the two counts.
-- Relationships come from the sheet's `relationship_id`; if blank, they fall back to the `predicate_id` (exact/close → `Maps to`, broad → `Is a`, narrow → `Subsumes`, related → a domain-specific relationship).
-- A concept is non-standard when any of its rows is a `Maps to`/`Maps to value`, otherwise standard (with self `Maps to`/`Mapped from`). The flag is set once, when the concept is created.
+- Relationships come from the sheet's `relationship_id`; if blank, they fall back to the `predicate_id` (exact/close → `Maps to`, broad → `Is a`, narrow → `Subsumes`, related → a domain-specific relationship: Procedure, Condition, Measurement, Observation, Device or Visit).
+- A concept is non-standard when any of its rows is a `Maps to`/`Maps to value`, otherwise standard (with self `Maps to`/`Mapped from`). The flag is set when the concept is created and not changed afterwards, except that a deprecated concept loses it and a concept that returns gets it again from its mappings.
 - A vocabulary, domain or concept class row with an ID in the project's block but no concept gets a `Metadata` concept.
 - Re-running is idempotent. Concepts and relationships that disappear from the sheet are deprecated, never deleted; a build that would deprecate more than 10% aborts.
 - Ancestors are the closure of custom `Is a` edges through the core `concept_ancestor`.
