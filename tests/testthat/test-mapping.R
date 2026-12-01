@@ -39,3 +39,44 @@ test_that("read_mapping stops when two names for one column disagree", {
   writeLines(c("source_code,source_domain,source_domain_id", "A,Drug,Measurement"), f)
   expect_error(read_mapping(f), "disagree on row 2")
 })
+
+source("../../R/check_sheet.R")
+check_text <- function(lines, p = list()) {
+  f <- tempfile(fileext = ".csv"); writeLines(lines, f); check_sheet(f, "tab", p)
+}
+
+test_that("check_sheet accepts a clean workbook", {
+  res <- check_text(c("source_code,source_description,source_domain,source_vocabulary_id,predicate_id,target_concept_id,relationship_id,confidence",
+                      "A1,Alpha,Drug,V,skos:exactMatch,123,Maps to,0.9", "A2,Beta,Drug,V,skos:noMatch,0,,1"))
+  expect_equal(sum(res$severity == "error"), 0)
+})
+
+test_that("check_sheet reports problems by sheet and row", {
+  res <- check_text(c("source_code,source_description,source_domain,predicate_id,target_concept_id,confidence",
+                      ",No code,Drug,,,",                                             # row 2
+                      "B,,Drug,,,",                                                   # row 3
+                      "C,Long domain,A domain name that is too long,,,",              # row 4
+                      "D,Bad confidence,Drug,skos:exactMatch,5,1.5",                  # row 5
+                      "E,No relationship,Drug,,7,",                                   # row 6
+                      "F,Text target,Drug,skos:exactMatch,abc,",                      # row 7
+                      "G,Unknown predicate,Drug,skos:sortOfMatch,8,"))                # row 8
+  err <- res[res$severity == "error", ]
+  expect_true(all(err$sheet == "tab"))
+  has <- function(col, row) any(err$column == col & err$row == row)
+  expect_true(has("source_code", 2))
+  expect_true(has("source_description", 3))
+  expect_true(has("source_domain", 4))
+  expect_true(has("confidence", 5))
+  expect_true(has("relationship_id", 6))
+  expect_true(has("target_concept_id", 7))
+  expect_true(has("predicate_id", 8))
+})
+
+test_that("check_sheet applies rename, flags alias conflicts and no-match targets", {
+  res <- check_text(c("source_code,source_description,source_domain,source_domain_id,predicate_id,target_concept_id",
+                      "A,Alpha,Environmental Feature,,,", "B,Beta,Drug,Measurement,,", "C,Gamma,Drug,,skos:noMatch,-1"),
+                    p = list(rename = list(domain = list("Environmental Feature" = "Environment Feature"))))
+  expect_false(any(res$column == "source_domain" & res$row == 2 & res$severity == "error"))
+  expect_true(any(res$row == 3 & res$problem == "the same column is given under two names with different values"))
+  expect_true(any(res$row == 4 & res$problem == "no match should have target_concept_id 0"))
+})

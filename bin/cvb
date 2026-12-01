@@ -1,6 +1,14 @@
 #!/usr/bin/env Rscript
 source("R/cvb.R")
+source("R/check_sheet.R")
 a <- commandArgs(TRUE)
+if (identical(a[1], "check-sheet")) {   # reads the sheets only; add --db to also check against the vocabulary tables
+  f <- which(a == "--file")
+  con <- if ("--db" %in% a) connect_db()
+  res <- check_project_sheets(a[2], if (length(f)) a[f + 1], con)
+  if (!is.null(con)) disconnect(con)
+  quit(status = as.integer(any(res$severity == "error")))
+}
 con <- connect_db(); on.exit(disconnect(con))
 switch(a[1],
   init = init(con),
@@ -12,4 +20,4 @@ switch(a[1],
   views = refresh_views(con, a[2]),
   validate = if (length(failed_checks(validate(con, a[2])))) quit(status = 1),
   export = export(con, a[2]),
-  stop("usage: cvb init | import-legacy <project> [dir] | build <project> [--dry-run] [--file csv] | views <project> | validate <project> | export <project>"))
+  stop("usage: cvb init | import-legacy <project> [dir] | build <project> [--dry-run] [--file csv] | check-sheet <project> [--file csv] [--db] | views <project> | validate <project> | export <project>"))

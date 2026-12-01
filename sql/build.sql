@@ -101,7 +101,8 @@ WITH raw AS (
     nullif(trim(source_description), '') AS name,
     nullif(nullif(trim(source_description_synonym), ''), '?') AS synonym,
     nullif(trim(relationship_id), '') AS rel,
-    lower(nullif(trim(predicate_id), '')) AS predicate,
+    lower(CASE WHEN nullif(trim(predicate_id), '') IS NULL OR trim(predicate_id) ~* '^skos:' THEN nullif(trim(predicate_id), '')
+         ELSE 'skos:' || trim(predicate_id) END) AS predicate,
     CASE WHEN trim(target_concept_id) ~ '^[1-9][0-9]*$' THEN trim(target_concept_id)::integer END AS target_id,
     CASE WHEN NOT coalesce(trim(target_concept_id) ~ '^[1-9][0-9]*$', false) THEN nullif(pg_temp.btrim_ws(target_concept_code), '') END AS tcode,
     nullif(trim(target_vocabulary_id), '') AS tvocab_in,

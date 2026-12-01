@@ -40,6 +40,18 @@ jobs:
           sudo R CMD javareconf
           Rscript -e 'install.packages(c("DatabaseConnector", "SqlRender", "yaml", "jsonlite"))'
       - run: bin/cvb init
+      - name: Check the mapping sheets
+        run: |
+          if grep -q '^sheet:' projects/${{ inputs.project }}/project.yml; then
+            bin/cvb check-sheet ${{ inputs.project }} --db || echo "::warning::The sheet check found errors; see sheet-check-${{ inputs.project }}"
+          else
+            echo "No mapping sheet for this project"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sheet-check-${{ inputs.project }}
+          path: release/${{ inputs.project }}/sheet_check.csv
+          if-no-files-found: ignore
       - run: bin/cvb build ${{ inputs.project }} --dry-run
       - uses: actions/upload-artifact@v4
         with:

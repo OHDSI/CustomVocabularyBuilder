@@ -24,12 +24,13 @@ Connection uses the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASS
 bin/cvb init                             # create the delta schema, register projects
 bin/cvb import-legacy <project> [dir]    # one-time load of an existing *_delta CSV set
 bin/cvb build <project> [--dry-run] [--file mapping.csv]
+bin/cvb check-sheet <project> [--file mapping.csv] [--db]   # checks the mapping sheets before a build
 bin/cvb validate <project>               # exits non-zero if any error-level check fails
 bin/cvb export <project>                 # writes release/<project>/*.csv
 ```
 
 ## GitHub Action (review, then apply)
-`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`.
+`.github/workflows/build.yml` runs from **Actions > Build vocabulary > Run workflow**. With `apply` unchecked it only does a dry run (nothing is written) and uploads `review-<project>`: CSVs of new, changed and deprecated concepts, added and removed relationships, and the validation results (`validation.csv`, plus the offending rows of each failed check under `validation/`). Before the build, the dry run checks the project's mapping sheets (`check-sheet --db`), prints the problems by sheet and row, and uploads them as `sheet-check-<project>`. Errors there are reported as a warning and don't stop the dry run. If an apply would be refused, the dry run prints each reason as `would abort: ...` and lists them in `would_abort.txt`.
 
 A dry run also uploads `package-<project>`, the full candidate vocabulary for inspection, even if checks fail:
 
@@ -79,6 +80,15 @@ Headers are matched ignoring case and surrounding spaces. Other columns are igno
 | `confidence`, `author_label` (or `author_name`), `reviewer_label` (or `reviewer_name`), `mapping_justification`, `mapping_tool`, `mapping_tool_version` | Copied to `mapping_metadata` for rows with a `target_concept_id` |
 
 These alternative column names are also accepted: `source_concept_code` and `subject_id` for `source_code`; `subject_label` for `source_description`; `source_system` for `source_code_set`; `source_concept_class` for `source_concept_class_id`; `object_id` for `target_concept_id`. If both names of a pair are present, a blank cell takes the other column's value and two different values stop the build. Rows with a blank code or description, a target ID that can't be found, or a missing or unknown relationship are rejected. The build summary counts them by reason and prints the first few.
+
+### Checking sheets before a build
+`bin/cvb check-sheet <project>` downloads the project's sheets and lists every problem by sheet and row (the header is row 1), without touching the database. It exits non-zero if there are errors, and writes all rows to `release/<project>/sheet_check.csv`.
+
+- **Errors** are rows the build would skip or refuse: a blank code or description, a domain, class or vocabulary over 20 characters, a target ID that isn't a number, a confidence outside 0 to 1, an unknown predicate, a target with no usable relationship, or a column given under two names with different values.
+- **Warnings** are likely mistakes or differences from the mapping workbook format: missing workbook columns, duplicate rows, a code with different descriptions or domains, broad/narrow rows on a code that also has an exact or close mapping, codes or descriptions that will be shortened, a `source_concept_id` outside the project's block, and a `mapping_justification` that isn't a SEMAPV identifier.
+- With `--db` it also checks, against the vocabulary tables, that targets exist (and are Standard and valid), that `relationship_id`, domains and classes exist, and that `target_domain_id` matches. This needs the database settings and an initialised schema.
+
+Predicates may be written with or without the `skos:` prefix (`exactMatch` or `skos:exactMatch`).
 
 ## Project settings (`project.yml`)
 | Key | Use |
