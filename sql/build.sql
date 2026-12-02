@@ -1,4 +1,4 @@
-DROP TABLE IF EXISTS pg_temp.old_meta, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.old_meta, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
 CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason
@@ -389,17 +389,20 @@ WITH x AS (UPDATE @delta.mapping_metadata_delta d SET confidence = coalesce(w.co
   RETURNING 1)
 INSERT INTO summary SELECT 'mapping_metadata updated', count(*) FROM x;
 
--- what became of every input row
+-- what became of every input row (plain joins: a correlated lookup per row is far too slow on a large sheet)
+ANALYZE cn;
+ANALYZE old_rel;
+CREATE TEMP TABLE row_tcn AS
+SELECT s.ord, x.concept_id AS t FROM src s JOIN cn x ON s.tcode IS NOT NULL AND x.vocabulary_id = s.tvocab AND x.ckey = upper(s.tcode);
 CREATE TEMP TABLE row_report AS
-SELECT s.ord, s.src_file, s.src_row, s.code AS source_code, c.concept_id AS source_concept_id, s.rel_eff AS relationship_id, tt.t AS target_concept_id,
-  s.author, s.reviewer, s.predicate, s.justification,
+SELECT s.ord, s.src_file, s.src_row, s.code AS source_code, c.concept_id AS source_concept_id, s.rel_eff AS relationship_id,
+  coalesce(s.target_id, tc.t) AS target_concept_id, s.author, s.reviewer, s.predicate, s.justification,
   CASE WHEN r.ord IS NOT NULL THEN 'rejected'
        WHEN ok.ord IS NULL THEN 'duplicate of an earlier row'
        WHEN c.concept_id IS NULL THEN 'rejected'
        WHEN s.rel_eff IS NULL THEN 'defines a concept only'
-       WHEN tt.t IS NULL THEN 'defines a concept; target code not found'
-       WHEN EXISTS (SELECT 1 FROM old_rel o WHERE o.concept_id_1 = c.concept_id AND o.concept_id_2 = tt.t AND o.relationship_id = s.rel_eff)
-         THEN 'supports an existing relationship'
+       WHEN coalesce(s.target_id, tc.t) IS NULL THEN 'defines a concept; target code not found'
+       WHEN o.concept_id_1 IS NOT NULL THEN 'supports an existing relationship'
        ELSE 'produces a new relationship' END AS disposition,
   CASE WHEN r.ord IS NOT NULL THEN r.reason
        WHEN ok.ord IS NOT NULL AND c.concept_id IS NULL THEN 'concept without domain' END AS reason
@@ -407,8 +410,8 @@ FROM src s
 LEFT JOIN src_reject r ON r.ord = s.ord
 LEFT JOIN src_ok ok ON ok.ord = s.ord
 LEFT JOIN cn c ON c.vocabulary_id = s.vocabulary_id AND c.ckey = s.ckey
-LEFT JOIN LATERAL (SELECT coalesce(s.target_id, (SELECT x.concept_id FROM cn x
-  WHERE s.tcode IS NOT NULL AND x.vocabulary_id = s.tvocab AND x.ckey = upper(s.tcode))) AS t) tt ON true;
+LEFT JOIN row_tcn tc ON tc.ord = s.ord
+LEFT JOIN old_rel o ON o.concept_id_1 = c.concept_id AND o.concept_id_2 = coalesce(s.target_id, tc.t) AND o.relationship_id = s.rel_eff;
 
 UPDATE @delta.vocabulary_delta SET vocabulary_version = current_date::text
 WHERE project_id = @project AND vocabulary_id IN (SELECT id FROM vocabs);

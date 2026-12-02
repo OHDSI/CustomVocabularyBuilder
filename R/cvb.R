@@ -23,9 +23,13 @@ render <- function(sql, project = NULL) {
 }
 
 run_script <- function(con, sql) executeSql(con, sql, progressBar = FALSE, reportOverallTime = FALSE)
-jx <- function(con, sql) for (st in SqlRender::splitSql(sql)) {
+# Runs each statement; one that takes longer than `slow` seconds is named in the log so a slow build can be traced.
+jx <- function(con, sql, slow = 20) for (st in SqlRender::splitSql(sql)) {
   s <- rJava::.jcall(con@jConnection, "Ljava/sql/Statement;", "createStatement")
+  t0 <- Sys.time()
   tryCatch(rJava::.jcall(s, "Z", "execute", st), finally = rJava::.jcall(s, "V", "close"))
+  el <- as.numeric(Sys.time() - t0, units = "secs")
+  if (el > slow) message(sprintf("[slow statement, %.0fs] %s", el, substr(gsub("\\s+", " ", st), 1, 110)))
 }
 jq <- function(con, sql) {
   s <- rJava::.jcall(con@jConnection, "Ljava/sql/Statement;", "createStatement")
@@ -121,10 +125,12 @@ run_checks <- function(con, id, out = NULL) {
   if (!is.null(out)) unlink(file.path(out, c("validation", "validation.csv")), recursive = TRUE)
   res <- lapply(sort(Sys.glob("sql/checks/*.sql")), function(f) {
     sql <- read_sql(f)
+    t0 <- Sys.time()
     d <- jq(con, render(sql, id))
     list(row = data.frame(check = sub("\\.sql$", "", basename(f)),
                           severity = sub("^-- (\\w+):.*", "\\1", sql),
                           violations = nrow(d),
+                          seconds = round(as.numeric(Sys.time() - t0, units = "secs"), 1),
                           description = sub("^-- \\w+: ([^\n]*).*", "\\1", sql)),
          rows = d)
   })
@@ -133,7 +139,7 @@ run_checks <- function(con, id, out = NULL) {
     cat("\n", r$row$check, " (", r$row$severity, "): ", r$row$description, "\n", sep = "")
     print(utils::head(r$rows, 5), row.names = FALSE)
   }
-  cat("\n"); print(res_summary[, c("check", "severity", "violations")], row.names = FALSE)
+  cat("\n"); print(res_summary[, c("check", "severity", "violations", "seconds")], row.names = FALSE)
   if (!is.null(out)) {
     utils::write.csv(res_summary, file.path(out, "validation.csv"), row.names = FALSE)
     dir.create(file.path(out, "validation"), showWarnings = FALSE)
@@ -323,11 +329,15 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
   pkg <- file.path(out, "package")
   unlink(pkg, recursive = TRUE)
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
+  t_start <- Sys.time()
+  lap <- function(what) message(sprintf("[%5.0fs] %s", as.numeric(Sys.time() - t_start, units = "secs"), what))
   prep <- if (is.null(src)) prepare_import(con, id, p, pkg) else prepare_sheet(con, id, p, src, out, pkg, max_deprecate)
+  lap("inputs read and staged")
   sources <- prep$sources
   in_txn(con, function() {
     jx(con, render("SELECT pg_advisory_xact_lock(hashtext(@project))", id))
     prep$run()
+    lap("build SQL done")
     aborts <- jq(con, "SELECT reason FROM abort")$reason
     if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
     print(jq(con, "SELECT step, n FROM summary ORDER BY step"), row.names = FALSE)
@@ -337,8 +347,10 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
     unlink(file.path(rv, "would_abort.txt"))
     for (f in sort(Sys.glob("sql/review/*.sql")))
       utils::write.csv(jq(con, render(read_sql(f), id)), file.path(rv, sub("sql$", "csv", basename(f))), row.names = FALSE, na = "")
+    lap("review files written")
     if (!is.null(src)) write_row_report(con, rv, file.path(pkg, "Provenance"))
     failed <- failed_checks(run_checks(con, id, rv))
+    lap("validation checks done")
     if (length(failed)) aborts <- c(aborts, paste("validation failed:", paste(failed, collapse = ", ")))
     if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
     if (length(aborts)) {
