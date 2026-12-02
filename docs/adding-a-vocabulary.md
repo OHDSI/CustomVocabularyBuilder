@@ -25,7 +25,7 @@ Add the project folder and the README row in a pull request. Reviewers can then 
 In **Actions > Build vocabulary > Run workflow**, type the project id and leave *apply* unchecked. After the run, download:
 
 - `sheet-check-<id>`: problems in the sheet, by sheet and row.
-- `review-<id>`: new, changed and deprecated concepts, added and removed relationships, changed mapping metadata, ID continuity, the result of each validation check, and `input_rows.csv`, which says what became of every input row.
+- `review-<id>`: new, changed and deprecated concepts, added and removed relationships, changed mapping metadata, changed synonyms, ID continuity, the result of each validation check, and `input_rows.csv`, which says what became of every input row.
 - `package-<id>`: the candidate vocabulary (`Mappings/`, `Ontology/`, `Provenance/`, `manifest.json`).
 
 Nothing is written to the database. Fix the sheet and run again until `would_abort.txt` is empty.

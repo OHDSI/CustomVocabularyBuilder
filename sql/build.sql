@@ -1,4 +1,4 @@
-DROP TABLE IF EXISTS pg_temp.old_meta, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.old_meta, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
 CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason
@@ -6,6 +6,7 @@ CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, 
 CREATE TEMP TABLE old_rel AS SELECT concept_id_1, concept_id_2, relationship_id
   FROM @delta.concept_relationship_delta WHERE project_id = @project AND invalid_reason IS NULL;
 
+CREATE TEMP TABLE old_syn AS SELECT concept_id, concept_synonym_name, language_concept_id FROM @delta.concept_synonym_delta WHERE project_id = @project;
 CREATE TEMP TABLE old_meta AS SELECT mapping_concept_code, confidence, predicate_id, mapping_justification, author_label,
   reviewer_label, mapping_tool, mapping_tool_version FROM @delta.mapping_metadata_delta WHERE project_id = @project;
 
