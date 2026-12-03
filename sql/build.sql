@@ -1,7 +1,7 @@
-DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.old_meta, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.old_meta, pg_temp.dom_pair, pg_temp.dom_agg, pg_temp.domain_resolution, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
-CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason
+CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason, standard_concept
   FROM @delta.concept_delta WHERE project_id = @project;
 CREATE TEMP TABLE old_rel AS SELECT concept_id_1, concept_id_2, relationship_id
   FROM @delta.concept_relationship_delta WHERE project_id = @project AND invalid_reason IS NULL;
@@ -153,9 +153,7 @@ ORDER BY vocabulary_id, upper(trim(concept_code)), concept_id;
 ANALYZE ex;
 CREATE TEMP TABLE cn AS
 SELECT DISTINCT ON (s.vocabulary_id, s.ckey) s.vocabulary_id, s.ckey, s.code, left(s.name, 255) AS name,
-  -- the sheet's domain, else the target's domain when the concept has exactly one Maps to / Maps to value and it is a plain Maps to a Standard concept
-  coalesce(s.domain_id, CASE WHEN count(*) FILTER (WHERE s.rel_eff IN ('Maps to', 'Maps to value')) OVER p = 1
-    THEN max(CASE WHEN s.rel_eff = 'Maps to' AND s.target_std = 'S' THEN s.target_domain END) OVER p END) AS domain_id,
+  NULL::text AS domain_id,
   coalesce(s.class_id, (SELECT m.class_id FROM class_map m WHERE m.code_set = s.code_set), 'Suppl Concept') AS class_id,
   max(s.synonym) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS synonym,
   bool_or(coalesce(s.rel_eff IN ('Maps to', 'Maps to value'), false)) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS maps,
@@ -165,6 +163,36 @@ FROM src_ok s
 LEFT JOIN ex e ON e.vocabulary_id = s.vocabulary_id AND e.ckey = s.ckey
 WINDOW p AS (PARTITION BY s.vocabulary_id, s.ckey)
 ORDER BY s.vocabulary_id, s.ckey, s.ord;
+-- domain: one explicit sheet domain, else inherited from the plain 'Maps to' Standard targets (never 'Maps to value'). Compatible target domains
+-- resolve by priority; incompatible or unknown combinations resolve to nothing. Conflicting explicit domains stop the build.
+CREATE TEMP TABLE dom_pair (a text, b text);
+INSERT INTO dom_pair VALUES ('Measurement', 'Condition'), ('Measurement', 'Device'), ('Measurement', 'Drug'), ('Procedure', 'Condition'),
+  ('Condition', 'Device'), ('Condition', 'Drug'), ('Observation', 'Device'), ('Observation', 'Drug');
+CREATE TEMP TABLE dom_agg AS
+SELECT vocabulary_id, ckey,
+  array_agg(DISTINCT domain_id ORDER BY domain_id) FILTER (WHERE domain_id IS NOT NULL) AS edoms,
+  array_agg(DISTINCT target_domain ORDER BY target_domain) FILTER (WHERE rel_eff = 'Maps to' AND target_std = 'S' AND target_domain IS NOT NULL) AS tdoms
+FROM src_ok GROUP BY vocabulary_id, ckey;
+CREATE TEMP TABLE domain_resolution AS
+SELECT cn.vocabulary_id, cn.code, cn.concept_id, d.edoms, d.tdoms,
+  CASE WHEN d.tdoms IS NULL THEN NULL
+       WHEN cardinality(d.tdoms) = 1 THEN 'allowed'
+       WHEN EXISTS (SELECT 1 FROM dom_pair p WHERE p.a = ANY(d.tdoms) AND p.b = ANY(d.tdoms)) THEN 'prohibited'
+       WHEN NOT d.tdoms <@ ARRAY['Measurement', 'Procedure', 'Condition', 'Drug', 'Device', 'Observation'] THEN 'review'
+       ELSE 'allowed' END AS policy
+FROM cn JOIN dom_agg d USING (vocabulary_id, ckey);
+ALTER TABLE domain_resolution ADD COLUMN inherited text, ADD COLUMN domain_id text, ADD COLUMN domain_source text;
+UPDATE domain_resolution SET inherited = CASE WHEN policy <> 'allowed' THEN NULL WHEN cardinality(tdoms) = 1 THEN tdoms[1]
+  ELSE (SELECT x FROM unnest(ARRAY['Measurement', 'Procedure', 'Condition', 'Drug', 'Device', 'Observation']) WITH ORDINALITY u(x, i)
+        WHERE x = ANY(tdoms) ORDER BY i LIMIT 1) END;
+UPDATE domain_resolution SET domain_id = CASE WHEN cardinality(edoms) = 1 THEN edoms[1] ELSE inherited END,
+  domain_source = CASE WHEN cardinality(edoms) > 1 THEN 'conflict' WHEN cardinality(edoms) = 1 THEN 'explicit'
+    WHEN inherited IS NOT NULL THEN 'inferred' ELSE 'unresolved' END;
+UPDATE cn SET domain_id = r.domain_id FROM domain_resolution r WHERE r.vocabulary_id = cn.vocabulary_id AND r.code = cn.code;
+INSERT INTO abort SELECT count(*) || ' concepts have conflicting domains in the sheet (see review/domain_resolution.csv)'
+FROM domain_resolution WHERE domain_source = 'conflict' HAVING count(*) > 0;
+INSERT INTO summary SELECT 'warning: Maps to target domains need review (incompatible or unknown combination)', count(*)
+FROM domain_resolution WHERE policy IN ('prohibited', 'review') HAVING count(*) > 0;
 -- continuity: a published code that the sheet gives another id, and a sheet id that belongs to a concept with another code
 CREATE TEMP TABLE id_mismatch AS
 SELECT 'code has a different published id' AS issue, cn.vocabulary_id, cn.code, cn.sheet_id AS sheet_concept_id, cn.concept_id AS published_concept_id,
@@ -333,6 +361,13 @@ CREATE TEMP TABLE pc AS
 SELECT concept_id_1 AS child, concept_id_2 AS parent FROM @delta.concept_relationship_delta
 WHERE project_id = @project AND relationship_id = 'Is a' AND invalid_reason IS NULL;
 CREATE TEMP TABLE custom AS SELECT concept_id FROM @delta.concept_delta WHERE project_id = @project;
+-- a cycle among the project's own Is a edges would make the ancestor build run to its depth limit, so it stops the build here
+INSERT INTO abort
+WITH RECURSIVE reach (origin, node) AS (
+  SELECT child, parent FROM pc
+  UNION SELECT r.origin, pc.parent FROM reach r JOIN pc ON pc.child = r.node WHERE r.origin <> r.node)
+SELECT 'Is a cycle through ' || count(DISTINCT origin) || ' project concepts (see validation 24_transitive_cycles)' FROM reach WHERE origin = node HAVING count(*) > 0;
+
 CREATE TEMP TABLE up AS
 WITH RECURSIVE up (c, x, mn, mx) AS (
   SELECT concept_id, concept_id, 0, 0 FROM @delta.concept_delta
@@ -401,6 +436,7 @@ SELECT s.ord, s.src_file, s.src_row, s.code AS source_code, c.concept_id AS sour
   CASE WHEN r.ord IS NOT NULL THEN 'rejected'
        WHEN ok.ord IS NULL THEN 'duplicate of an earlier row'
        WHEN c.concept_id IS NULL THEN 'rejected'
+       WHEN s.rel_eff IS NULL AND lower(s.predicate) LIKE '%nomatch' THEN 'reviewed: no match'
        WHEN s.rel_eff IS NULL THEN 'defines a concept only'
        WHEN coalesce(s.target_id, tc.t) IS NULL THEN 'defines a concept; target code not found'
        WHEN o.concept_id_1 IS NOT NULL THEN 'supports an existing relationship'

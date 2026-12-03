@@ -127,11 +127,16 @@ run_checks <- function(con, id, out = NULL) {
     sql <- read_sql(f)
     t0 <- Sys.time()
     d <- jq(con, render(sql, id))
-    list(row = data.frame(check = sub("\\.sql$", "", basename(f)),
-                          severity = sub("^-- (\\w+):.*", "\\1", sql),
+    nm <- sub("\\.sql$", "", basename(f))
+    sev <- sub("^-- (\\w+):.*", "\\1", sql)
+    list(row = data.frame(check = nm,
+                          severity = sev,
                           violations = nrow(d),
                           seconds = round(as.numeric(Sys.time() - t0, units = "secs"), 1),
-                          description = sub("^-- \\w+: ([^\n]*).*", "\\1", sql)),
+                          description = sub("^-- \\w+: ([^\n]*).*", "\\1", sql),
+                          rule_id = nm, scope = "project", status = if (nrow(d) == 0) "pass" else if (sev == "error") "fail" else "warn",
+                          affected_rows = nrow(d),
+                          evidence_file = if (nrow(d) > 0) file.path("validation", paste0(nm, ".csv")) else ""),
          rows = d)
   })
   res_summary <- do.call(rbind, lapply(res, `[[`, "row"))
