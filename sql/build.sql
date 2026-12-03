@@ -170,8 +170,8 @@ INSERT INTO dom_pair VALUES ('Measurement', 'Condition'), ('Measurement', 'Devic
   ('Condition', 'Device'), ('Condition', 'Drug'), ('Observation', 'Device'), ('Observation', 'Drug');
 CREATE TEMP TABLE dom_agg AS
 SELECT vocabulary_id, ckey,
-  array_agg(DISTINCT domain_id ORDER BY domain_id) FILTER (WHERE domain_id IS NOT NULL) AS edoms,
-  array_agg(DISTINCT target_domain ORDER BY target_domain) FILTER (WHERE rel_eff = 'Maps to' AND target_std = 'S' AND target_domain IS NOT NULL) AS tdoms
+  array_agg(DISTINCT domain_id::text ORDER BY domain_id::text) FILTER (WHERE domain_id IS NOT NULL) AS edoms,
+  array_agg(DISTINCT target_domain::text ORDER BY target_domain::text) FILTER (WHERE rel_eff = 'Maps to' AND target_std = 'S' AND target_domain IS NOT NULL) AS tdoms
 FROM src_ok GROUP BY vocabulary_id, ckey;
 CREATE TEMP TABLE domain_resolution AS
 SELECT cn.vocabulary_id, cn.code, cn.concept_id, d.edoms, d.tdoms,
