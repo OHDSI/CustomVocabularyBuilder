@@ -230,7 +230,9 @@ ALTER TABLE cn ADD COLUMN is_new boolean, ADD COLUMN react boolean, ADD COLUMN s
 UPDATE cn SET is_new = (concept_id IS NULL);
 -- a deprecated concept loses its standard flag, so one that comes back gets the flag from its mappings again
 UPDATE cn SET react = EXISTS (SELECT 1 FROM @delta.concept_delta d WHERE d.concept_id = cn.concept_id AND d.invalid_reason IS NOT NULL);
-UPDATE cn SET std = CASE WHEN is_new OR react THEN NOT maps ELSE coalesce(old_flag = 'S', false) END;
+-- an existing Standard concept that the sheet now maps to another concept stops being Standard (listed in standard_status_changes.csv);
+-- an existing non-Standard concept is never promoted
+UPDATE cn SET std = CASE WHEN is_new OR react THEN NOT maps ELSE coalesce(old_flag = 'S', false) AND NOT maps END;
 
 -- new ids: non-standard concepts count up from the bottom of the block and standard concepts count down from the top,
 -- each continuing from the last id used on its side of id_split
@@ -283,6 +285,11 @@ WITH x AS (UPDATE @delta.concept_delta d SET concept_name = cn.name, valid_end_d
   FROM cn WHERE d.concept_id = cn.concept_id AND NOT cn.is_new
    AND (d.concept_name IS DISTINCT FROM cn.name OR d.invalid_reason IS NOT NULL) RETURNING 1)
 INSERT INTO summary SELECT 'concepts updated or reactivated', count(*) FROM x;
+
+WITH x AS (UPDATE @delta.concept_delta d SET standard_concept = NULL
+  FROM cn WHERE d.project_id = @project AND d.concept_id = cn.concept_id AND NOT cn.is_new AND NOT cn.std
+   AND d.standard_concept = 'S' AND d.invalid_reason IS NULL RETURNING 1)
+INSERT INTO summary SELECT 'concepts no longer Standard (now mapped to another concept)', count(*) FROM x;
 
 WITH x AS (UPDATE @delta.concept_delta d SET invalid_reason = 'D', standard_concept = NULL, valid_end_date = greatest(valid_start_date, current_date - 1)
   WHERE d.project_id = @project AND d.invalid_reason IS NULL AND d.domain_id <> 'Metadata'
