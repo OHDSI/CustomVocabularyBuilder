@@ -156,7 +156,10 @@ SELECT DISTINCT ON (s.vocabulary_id, s.ckey) s.vocabulary_id, s.ckey, s.code, le
   NULL::text AS domain_id,
   coalesce(s.class_id, (SELECT m.class_id FROM class_map m WHERE m.code_set = s.code_set), 'Suppl Concept') AS class_id,
   max(s.synonym) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS synonym,
-  bool_or(coalesce(s.rel_eff IN ('Maps to', 'Maps to value'), false)) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS maps,
+  -- a row that maps a concept to itself is the Standard-concept convention, not a mapping elsewhere
+  bool_or(coalesce(s.rel_eff IN ('Maps to', 'Maps to value'), false)
+    AND NOT coalesce(s.target_id IN (e.concept_id, s.sheet_id), false)
+    AND NOT (s.tcode IS NOT NULL AND upper(s.tcode) = s.ckey AND s.tvocab = s.vocabulary_id)) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS maps,
   min(s.sheet_id) OVER (PARTITION BY s.vocabulary_id, s.ckey) AS sheet_id,
   e.concept_id, e.standard_concept AS old_flag
 FROM src_ok s
