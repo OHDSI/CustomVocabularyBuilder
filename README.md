@@ -25,6 +25,7 @@ bin/cvb init                             # create the delta schema, register pro
 bin/cvb import-legacy <project> [dir]    # one-time load of an existing *_delta CSV set
 bin/cvb build <project> [--dry-run] [--file mapping.csv]
 bin/cvb check-sheet <project> [--file mapping.csv] [--db]   # checks the mapping sheets before a build
+bin/cvb indexes                               # once per database: indexes on the core vocabulary tables (about 4 GB on a full Athena load), which speed up the build and checks
 bin/cvb validate <project>               # exits non-zero if any error-level check fails
 bin/cvb export <project>                 # writes release/<project>/*.csv
 ```

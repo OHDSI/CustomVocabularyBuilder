@@ -111,6 +111,16 @@ import_legacy <- function(con, id, dir = projects()[[id]]$legacy_dir) {
   in_txn(con, function() load_legacy(con, id, staged))
 }
 
+# Indexes on the core vocabulary tables, which the Athena download comes without. They make the build and the checks much faster.
+# Built CONCURRENTLY (readers are not blocked), so this runs outside a transaction and needs the table owner's rights. Safe to repeat.
+create_indexes <- function(con) {
+  for (st in strsplit(render(read_sql("sql/indexes.sql")), ";\\s*")[[1]]) if (nzchar(trimws(st))) {
+    message(format(Sys.time(), "%H:%M:%S"), " ", substr(gsub("\\s+", " ", st), 1, 100))
+    jx(con, st, slow = Inf)
+  }
+  message(format(Sys.time(), "%H:%M:%S"), " done")
+}
+
 refresh_views <- function(con, id) {
   run_script(con, paste0(query(con, read_sql("sql/views.sql"), id)$stmt, ";", collapse = "\n"))
 }
@@ -127,8 +137,12 @@ run_checks <- function(con, id, out = NULL) {
   limit <- as.integer(Sys.getenv("CVB_CHECK_TIMEOUT", "900"))
   in_txn_now <- !rJava::.jcall(con@jConnection, "Z", "getAutoCommit")
   jx(con, sprintf("SET statement_timeout = '%ds'", limit))
-  on.exit(jx(con, "RESET statement_timeout"), add = TRUE)
+  # the effective views put the project's delta rows beside the core tables, and with nested loops the planner scans the delta
+  # tables once per row (minutes); hash joins take seconds
+  jx(con, "SET enable_nestloop = off")
+  on.exit({ jx(con, "RESET statement_timeout"); jx(con, "RESET enable_nestloop") }, add = TRUE)
   files <- sort(Sys.glob("sql/checks/*.sql"))
+  files <- files[grepl(Sys.getenv("CVB_CHECKS", "."), basename(files))]   # CVB_CHECKS=regex runs only the matching checks
   res <- lapply(files, function(f) {
     sql <- read_sql(f)
     nm <- sub("\\.sql$", "", basename(f))

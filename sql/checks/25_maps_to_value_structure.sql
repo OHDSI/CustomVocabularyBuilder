@@ -1,11 +1,12 @@
 -- error: invalid 'Maps to' / 'Maps to value' structure: a value without exactly one valid Standard Measurement or Observation event, or an unusable value target
-WITH affected_sources AS (
-  SELECT DISTINCT concept_id_1 AS source_id FROM @delta.concept_relationship_delta
-  WHERE project_id = @project AND relationship_id IN ('Maps to', 'Maps to value')),
+WITH cr AS (SELECT * FROM @delta.concept_relationship_delta WHERE project_id = @project),
+affected_sources AS (
+  SELECT DISTINCT concept_id_1 AS source_id FROM cr
+  WHERE relationship_id IN ('Maps to', 'Maps to value')),
 active_maps AS (
   SELECT r.concept_id_1 AS source_id, r.concept_id_2 AS target_id, r.relationship_id, t.concept_id AS resolved_target_id,
     t.domain_id AS target_domain, t.standard_concept AS target_standard, t.invalid_reason AS target_invalid_reason
-  FROM @views.concept_relationship r JOIN affected_sources a ON a.source_id = r.concept_id_1
+  FROM cr r JOIN affected_sources a ON a.source_id = r.concept_id_1
   LEFT JOIN @views.concept t ON t.concept_id = r.concept_id_2
   WHERE r.invalid_reason IS NULL AND r.relationship_id IN ('Maps to', 'Maps to value')),
 summary AS (

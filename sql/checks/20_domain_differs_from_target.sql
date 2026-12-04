@@ -1,14 +1,15 @@
 -- warning: source domain requires review (differs from the domain inferred from its 'Maps to' targets, or an unknown target domain combination)
-WITH affected_sources AS (
-  SELECT DISTINCT concept_id_1 AS source_id FROM @delta.concept_relationship_delta
-  WHERE project_id = @project AND relationship_id IN ('Maps to', 'Maps to value')),
+WITH cr AS (SELECT * FROM @delta.concept_relationship_delta WHERE project_id = @project),
+affected_sources AS (
+  SELECT DISTINCT concept_id_1 AS source_id FROM cr
+  WHERE relationship_id IN ('Maps to', 'Maps to value')),
 mapping_domains AS (
   SELECT r.concept_id_1 AS source_concept_id,
     count(DISTINCT r.concept_id_2) AS n_targets,
     count(DISTINCT t.concept_id) FILTER (WHERE t.standard_concept = 'S' AND t.invalid_reason IS NULL AND t.domain_id IS NOT NULL) AS n_valid_targets,
     array_agg(DISTINCT t.domain_id::text ORDER BY t.domain_id::text) FILTER (WHERE t.standard_concept = 'S' AND t.invalid_reason IS NULL
       AND t.domain_id IS NOT NULL) AS target_domains
-  FROM @views.concept_relationship r
+  FROM cr r
   JOIN affected_sources a ON a.source_id = r.concept_id_1
   LEFT JOIN @views.concept t ON t.concept_id = r.concept_id_2
   WHERE r.relationship_id = 'Maps to' AND r.invalid_reason IS NULL AND r.concept_id_1 <> r.concept_id_2

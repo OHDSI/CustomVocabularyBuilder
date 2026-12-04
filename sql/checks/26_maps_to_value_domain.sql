@@ -1,10 +1,11 @@
 -- warning: Measurement mapped to a value outside the Meas Value domain (a Builder convention, not an OMOP rule)
-WITH affected_sources AS (
-  SELECT DISTINCT concept_id_1 AS source_id FROM @delta.concept_relationship_delta
-  WHERE project_id = @project AND relationship_id IN ('Maps to', 'Maps to value')),
+WITH cr AS (SELECT * FROM @delta.concept_relationship_delta WHERE project_id = @project),
+affected_sources AS (
+  SELECT DISTINCT concept_id_1 AS source_id FROM cr
+  WHERE relationship_id IN ('Maps to', 'Maps to value')),
 maps AS (
   SELECT r.concept_id_1 AS source_id, r.concept_id_2 AS target_id, r.relationship_id
-  FROM @views.concept_relationship r JOIN affected_sources a ON a.source_id = r.concept_id_1
+  FROM cr r JOIN affected_sources a ON a.source_id = r.concept_id_1
   WHERE r.relationship_id IN ('Maps to', 'Maps to value') AND r.invalid_reason IS NULL),
 single_event AS (SELECT source_id FROM maps WHERE relationship_id = 'Maps to' GROUP BY source_id HAVING count(DISTINCT target_id) = 1),
 bad_value AS (
