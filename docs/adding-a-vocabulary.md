@@ -12,6 +12,7 @@ Copy `docs/starter/project.yml` to `projects/<id>/project.yml` (the id is lower 
 Start from `docs/starter/mapping.csv`, in a Google Sheet or any CSV editor. Each row is one assertion about a source term:
 
 - `source_code` and `source_description` are required. Leave `source_concept_id` as `0` (or blank) for a new concept.
+- Every row with a target needs a `mapping_justification`: a SEMAPV identifier such as `semapv:ManualMappingCuration`. Nothing is filled in for you, and a blank or invalid value stops the build. All fields are described in [mapping-fields.md](mapping-fields.md).
 - `predicate_id` says how the term relates to its target: `skos:exactMatch` or `closeMatch` become `Maps to`, `broadMatch` becomes `Is a`, `narrowMatch` becomes `Subsumes`, `relatedMatch` becomes a domain-specific relationship, and `skos:noMatch` with target `0` defines a concept with no target. You can instead give `relationship_id` directly.
 - `source_domain` is the concept's domain. If you leave it blank, a term with exactly one `Maps to` takes its target's domain.
 - Share the sheet with "Anyone with the link can view" and add its CSV export URL as `sheet` in `project.yml`. Use one URL per tab.

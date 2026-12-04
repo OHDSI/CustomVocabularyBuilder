@@ -102,8 +102,30 @@ jobs:
       - name: Choose the release tag
         run: echo "RELEASE_TAG=${{ inputs.project }}-$(date +%Y%m%d-%H%M)" >> "$GITHUB_ENV"
       - run: bin/cvb build ${{ inputs.project }}
-      - name: Publish release artifact
+      - name: Publish release
+        env:
+          PROJECT: ${{ inputs.project }}
         run: |
-          # Mappings/ (the inputs), Ontology/ (the delta tables), Provenance/ (which input row produced what) and manifest.json
-          (cd release/${{ inputs.project }}/package && mkdir -p Provenance && zip -q -r ../../../${{ inputs.project }}.zip Mappings Ontology Provenance manifest.json)
-          gh release create "$RELEASE_TAG" ${{ inputs.project }}.zip --title "$RELEASE_TAG" --notes "Mappings, delta tables and manifest for ${{ inputs.project }}"
+          # The zip and the standalone files come from the same build: Mappings/ (the inputs), Ontology/ (the delta tables),
+          # Provenance/ (which input row produced what) and manifest.json. Set `publish_mappings: false` in project.yml to leave
+          # the source mapping snapshots out where they may not be redistributed.
+          PKG="release/$PROJECT/package"
+          PARTS="Ontology Provenance manifest.json"
+          if ! grep -qE '^publish_mappings:[[:space:]]*false' "projects/$PROJECT/project.yml"; then PARTS="Mappings $PARTS"; fi
+          mkdir -p "$PKG/Provenance"
+          (cd "$PKG" && zip -q -r "../../../$PROJECT.zip" $PARTS)
+          # the same files at a stable, versioned place: projects/<project>/ on the release tag (a commit that is on no branch)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --detach
+          for part in $PARTS; do
+            mkdir -p "projects/$PROJECT/$(dirname "$part")"
+            cp -R "$PKG/$part" "projects/$PROJECT/$part"
+          done
+          git add -f "projects/$PROJECT"
+          git commit -q -m "Release $RELEASE_TAG"
+          git tag "$RELEASE_TAG"
+          git push -q origin "refs/tags/$RELEASE_TAG"
+          BASE="https://github.com/${{ github.repository }}/tree/$RELEASE_TAG/projects/$PROJECT"
+          gh release create "$RELEASE_TAG" "$PROJECT.zip" --verify-tag --title "$RELEASE_TAG" \
+            --notes "Delta tables (Ontology/), provenance and manifest for $PROJECT. Browse the standalone files: $BASE/Ontology"

@@ -1,4 +1,4 @@
-DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.old_meta, pg_temp.dom_pair, pg_temp.dom_agg, pg_temp.domain_resolution, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.justification_issue, pg_temp.old_meta, pg_temp.dom_pair, pg_temp.dom_agg, pg_temp.domain_resolution, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
 CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason, standard_concept
@@ -199,11 +199,15 @@ SELECT 'code has a different published id' AS issue, cn.vocabulary_id, cn.code, 
   NULL::text AS published_code
 FROM cn WHERE cn.sheet_id >= 2000000000 AND cn.concept_id IS NOT NULL AND cn.sheet_id <> cn.concept_id;
 UPDATE cn SET concept_id = d.concept_id, old_flag = d.standard_concept FROM @delta.concept_delta d
-WHERE d.project_id = @project AND d.concept_id = cn.sheet_id AND d.vocabulary_id = cn.vocabulary_id;
+WHERE d.project_id = @project AND d.concept_id = cn.sheet_id AND d.vocabulary_id = cn.vocabulary_id AND upper(trim(d.concept_code)) = cn.ckey;
 INSERT INTO id_mismatch
-SELECT 'sheet id belongs to a concept with another code', cn.vocabulary_id, cn.code, cn.sheet_id, d.concept_id, d.concept_code
-FROM cn JOIN @delta.concept_delta d ON d.concept_id = cn.sheet_id AND d.vocabulary_id = cn.vocabulary_id
-WHERE d.project_id = @project AND upper(trim(d.concept_code)) <> cn.ckey;
+SELECT CASE WHEN d.vocabulary_id <> cn.vocabulary_id THEN 'sheet id belongs to a concept in another vocabulary'
+            ELSE 'sheet id belongs to a concept with another code' END,
+  cn.vocabulary_id, cn.code, cn.sheet_id, d.concept_id, d.concept_code
+FROM cn JOIN @delta.concept_delta d ON d.concept_id = cn.sheet_id
+WHERE d.project_id = @project AND (d.vocabulary_id <> cn.vocabulary_id OR upper(trim(d.concept_code)) <> cn.ckey);
+INSERT INTO abort SELECT count(*) || ' sheet IDs belong to a concept with another code or vocabulary (see review/id_continuity.csv)'
+FROM id_mismatch WHERE issue LIKE 'sheet id belongs%' HAVING count(*) > 0;
 -- an existing concept keeps its domain when the sheet gives none; a new one without a domain is rejected
 INSERT INTO summary SELECT 'warning: existing concepts with no domain in the sheet (domain kept)', count(*) FROM cn
 WHERE domain_id IS NULL AND concept_id IS NOT NULL HAVING count(*) > 0;
@@ -211,6 +215,13 @@ UPDATE cn SET domain_id = d.domain_id FROM @delta.concept_delta d
 WHERE cn.domain_id IS NULL AND cn.concept_id = d.concept_id;
 INSERT INTO summary SELECT 'rejected: concept without domain', count(*) FROM cn WHERE domain_id IS NULL HAVING count(*) > 0;
 DELETE FROM cn WHERE domain_id IS NULL;
+-- every mapping row needs a SEMAPV mapping_justification; none is filled in by default
+CREATE TEMP TABLE justification_issue AS
+SELECT s.src_file, s.src_row, s.code AS source_code, s.justification AS mapping_justification,
+  CASE WHEN s.justification IS NULL THEN 'blank' ELSE 'not a SEMAPV identifier' END AS issue
+FROM src_ok s WHERE (s.target_id IS NOT NULL OR s.tcode IS NOT NULL) AND (s.justification IS NULL OR s.justification !~ '^semapv:[A-Za-z]+$');
+INSERT INTO abort SELECT count(*) || ' mapping rows have a blank or invalid mapping_justification (see review/justification_issues.csv)'
+FROM justification_issue HAVING count(*) > 0;
 CREATE TEMP TABLE keys AS SELECT DISTINCT vocabulary_id, ckey FROM src WHERE code IS NOT NULL;
 ANALYZE cn;
 ANALYZE keys;
@@ -407,7 +418,7 @@ FROM (SELECT s.ord, s.author, s.reviewer, s.confidence, s.predicate, s.justifica
 ORDER BY mcode, ord;
 WITH x AS (INSERT INTO @delta.mapping_metadata_delta
   SELECT @project, (SELECT coalesce(max(mapping_concept_id), 0) FROM @delta.mapping_metadata_delta WHERE project_id = @project)
-         + row_number() OVER (ORDER BY mcode), mcode, confidence, predicate, coalesce(justification, 'semapv:ManualMappingCuration'),
+         + row_number() OVER (ORDER BY mcode), mcode, confidence, predicate, justification,
          (SELECT value FROM cfg WHERE ckey = 'provider'), NULL, author, NULL, reviewer, coalesce(tool, 'Google Sheet Workflow'), tool_version
   FROM want_meta w
   WHERE NOT EXISTS (SELECT 1 FROM @delta.mapping_metadata_delta d WHERE d.project_id = @project AND d.mapping_concept_code = w.mcode)

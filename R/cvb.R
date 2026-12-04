@@ -123,18 +123,35 @@ validate <- function(con, id) {
 # Uses jq so the checks can run inside an open transaction; `out` saves the violating rows of each failed check.
 run_checks <- function(con, id, out = NULL) {
   if (!is.null(out)) unlink(file.path(out, c("validation", "validation.csv")), recursive = TRUE)
-  res <- lapply(sort(Sys.glob("sql/checks/*.sql")), function(f) {
+  # each check has a time limit (CVB_CHECK_TIMEOUT seconds, default 900); a check that fails or runs out of time counts as failed, never as passed
+  limit <- as.integer(Sys.getenv("CVB_CHECK_TIMEOUT", "900"))
+  in_txn_now <- !rJava::.jcall(con@jConnection, "Z", "getAutoCommit")
+  jx(con, sprintf("SET statement_timeout = '%ds'", limit))
+  on.exit(jx(con, "RESET statement_timeout"), add = TRUE)
+  files <- sort(Sys.glob("sql/checks/*.sql"))
+  res <- lapply(files, function(f) {
     sql <- read_sql(f)
-    t0 <- Sys.time()
-    d <- jq(con, render(sql, id))
     nm <- sub("\\.sql$", "", basename(f))
     sev <- sub("^-- (\\w+):.*", "\\1", sql)
+    message(format(Sys.time(), "%H:%M:%S"), " check ", nm, " ...")
+    t0 <- Sys.time()
+    if (in_txn_now) jx(con, "SAVEPOINT cvb_check")
+    err <- NULL
+    d <- tryCatch(jq(con, render(sql, id)), error = function(e) { err <<- conditionMessage(e); NULL })
+    if (!is.null(err)) {
+      if (in_txn_now) jx(con, "ROLLBACK TO SAVEPOINT cvb_check")
+      message("  check ", nm, " could not finish: ", substr(gsub("\\s+", " ", err), 1, 200))
+      d <- data.frame(issue = paste("check did not finish:", substr(gsub("\\s+", " ", err), 1, 200)))
+      sev <- "error"
+    }
+    if (in_txn_now) jx(con, "RELEASE SAVEPOINT cvb_check")
     list(row = data.frame(check = nm,
                           severity = sev,
                           violations = nrow(d),
                           seconds = round(as.numeric(Sys.time() - t0, units = "secs"), 1),
                           description = sub("^-- \\w+: ([^\n]*).*", "\\1", sql),
-                          rule_id = nm, scope = "project", status = if (nrow(d) == 0) "pass" else if (sev == "error") "fail" else "warn",
+                          rule_id = nm, scope = "project",
+                          status = if (!is.null(err)) "did not finish" else if (nrow(d) == 0) "pass" else if (sev == "error") "fail" else "warn",
                           affected_rows = nrow(d),
                           evidence_file = if (nrow(d) > 0) file.path("validation", paste0(nm, ".csv")) else ""),
          rows = d)

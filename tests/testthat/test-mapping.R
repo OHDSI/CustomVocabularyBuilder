@@ -46,9 +46,17 @@ check_text <- function(lines, p = list()) {
 }
 
 test_that("check_sheet accepts a clean workbook", {
-  res <- check_text(c("source_code,source_description,source_domain,source_vocabulary_id,predicate_id,target_concept_id,relationship_id,confidence",
-                      "A1,Alpha,Drug,V,skos:exactMatch,123,Maps to,0.9", "A2,Beta,Drug,V,skos:noMatch,0,,1"))
+  res <- check_text(c("source_code,source_description,source_domain,source_vocabulary_id,predicate_id,target_concept_id,relationship_id,confidence,mapping_justification",
+                      "A1,Alpha,Drug,V,skos:exactMatch,123,Maps to,0.9,semapv:ManualMappingCuration", "A2,Beta,Drug,V,skos:noMatch,0,,1,"))
   expect_equal(sum(res$severity == "error"), 0)
+})
+
+test_that("a mapping row needs a SEMAPV justification", {
+  res <- check_text(c("source_code,source_description,source_domain,predicate_id,target_concept_id,relationship_id,mapping_justification",
+                      "A,Alpha,Drug,skos:exactMatch,1,Maps to,", "B,Beta,Drug,skos:exactMatch,1,Maps to,manual",
+                      "C,Gamma,Drug,skos:exactMatch,1,Maps to,semapv:LexicalMatching", "D,Delta,Drug,skos:noMatch,0,,"))
+  err <- res[res$severity == "error" & res$column == "mapping_justification", ]
+  expect_equal(sort(err$row), c(2, 3))
 })
 
 test_that("check_sheet reports problems by sheet and row", {

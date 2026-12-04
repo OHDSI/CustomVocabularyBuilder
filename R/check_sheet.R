@@ -85,7 +85,12 @@ check_sheet <- function(files, labels = basename(files), p = list(), con = NULL,
     add(lab, d$row[pred == "nomatch" & tgt], "target_concept_id", "error", "no match with a target: use 0 or leave the target blank")
     add(lab, d$row[blank(d$relationship_id) & pred == "relatedmatch" & tgt & !d$target_domain_id %in% related_domains & !blank(d$target_domain_id)],
         "predicate_id", "warning", "relatedMatch to a domain with no relationship rule: use relationship_id")
-    add(lab, d$row[!blank(d$mapping_justification) & !grepl("^semapv:", d$mapping_justification)], "mapping_justification", "warning", "mapping_justification is not a SEMAPV identifier")
+    has_tcode <- if ("target_concept_code" %in% names(d)) !blank(d$target_concept_code) else rep(FALSE, nrow(d))
+    mapped <- tgt | has_tcode
+    semapv <- grepl("^semapv:[A-Za-z]+$", d$mapping_justification)
+    add(lab, d$row[mapped & blank(d$mapping_justification)], "mapping_justification", "error", "mapping_justification is blank: give a SEMAPV identifier such as semapv:ManualMappingCuration (the build stops)")
+    add(lab, d$row[mapped & !blank(d$mapping_justification) & !semapv], "mapping_justification", "error", "mapping_justification is not a SEMAPV identifier such as semapv:ManualMappingCuration (the build stops)")
+    add(lab, d$row[!mapped & !blank(d$mapping_justification) & !semapv], "mapping_justification", "warning", "mapping_justification is not a SEMAPV identifier")
     if (!"target_concept_code" %in% names(d)) d$target_concept_code <- ""
     rows[[k]] <- d[c(workbook_columns, "relationship_id", "target_concept_code", "row", "sheet")]
   }

@@ -1,5 +1,5 @@
 # CustomVocabularyBuilder
-Builds OMOP-shaped custom vocabularies from SSSOM-style mapping sheets. Previously TuftsCTSI/CVB. To add a vocabulary, see [adding a vocabulary](docs/adding-a-vocabulary.md).
+Builds OMOP-shaped custom vocabularies from SSSOM-style mapping sheets. Previously TuftsCTSI/CVB. To add a vocabulary, see [adding a vocabulary](docs/adding-a-vocabulary.md). Field reference: [mapping-fields.md](docs/mapping-fields.md). Project wiki: https://github.com/OHDSI/CustomVocabularyBuilder/wiki
 
 Core vocabulary tables (e.g. Athena) are read-only. Each project's additions live in shared `<schema>.*_delta` tables keyed by `project_id`, and each project gets views named `<project>_<table>` (e.g. `mimic4_concept`) in the same schema that union the core tables with its own delta.
 
@@ -40,7 +40,7 @@ Ontology/       # the project's delta tables as an apply would leave them
 manifest.json   # build commit, core vocabulary version, checksums and any would-abort reasons
 ```
 
-After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing) and publishes a GitHub release. The release zip has the same layout as the candidate package: `Mappings/`, `Ontology/`, `Provenance/` and `manifest.json`.
+After the review, run it again with `apply` checked. That job waits for approval on the `apply` environment, then builds (which validates before committing) and publishes a GitHub release. The release zip has the same layout as the candidate package: `Mappings/`, `Ontology/`, `Provenance/` and `manifest.json`. The same files are also committed under `projects/<project>/` on the release tag (a commit on no branch), so the Browser or a reviewer can open an individual CSV, for example `projects/gis/Ontology/concept_delta.csv` at that tag, without unpacking the zip. The zip and the standalone files come from the same build. Add `publish_mappings: false` to `project.yml` to leave the source mapping snapshots out of both where they may not be redistributed.
 
 One-time setup in the GitHub repo (Settings > Secrets and variables > Actions):
 - **Secrets:** `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `CVB_CORE` (the schema that holds the core vocabulary tables). Optional: `CVB_SCHEMA` (defaults to `CVB_CORE`) and `PGSSLMODE` (e.g. `require`).
@@ -69,7 +69,7 @@ Headers are matched ignoring case and surrounding spaces. Other columns are igno
 | `source_code` | Required. Identifies the concept within its vocabulary, ignoring case |
 | `source_description` | Required. Concept name |
 | `source_description_synonym` | Synonyms, separated by `\|\|` |
-| `source_concept_id` | ID of an existing custom concept, if known |
+| `source_concept_id` | ID of an existing custom concept, if known. A published code keeps its published ID. An ID that belongs to a concept with another code or in another vocabulary stops the build (`id_continuity.csv` lists the published code) |
 | `source_vocabulary_id` | Defaults to the project's first vocabulary |
 | `source_domain` (or `source_domain_id`) | If blank, the concept inherits a domain from its plain `Maps to` Standard targets (never `Maps to value`). One target domain is used as is. Several are allowed together only if compatible, and then the highest priority wins: Measurement, Procedure, Condition, Drug, Device, Observation. Incompatible pairs (Measurement with Condition, Device or Drug; Procedure with Condition; Condition with Device or Drug; Observation with Device or Drug) and unknown domains inherit nothing. Different explicit domains for one code stop the build. An existing concept keeps its domain (with a warning in the build summary); a new concept left without a domain is skipped. `domain_resolution.csv` in the review files shows what was explicit, inferred or unresolved |
 | `source_concept_class_id` | If blank, taken from `classes` using `source_code_set`, otherwise `Suppl Concept` |
@@ -77,7 +77,10 @@ Headers are matched ignoring case and surrounding spaces. Other columns are igno
 | `target_concept_id` | Target in the core vocabulary or among the project's existing concepts; blank or `0` means none |
 | `target_concept_code`, `target_vocabulary_id` | Alternative when there is no target ID: the code of another concept in the same build. The vocabulary defaults to the source vocabulary |
 | `relationship_id`, `predicate_id` | The relationship to the target (see below) |
-| `confidence`, `author_label` (or `author_name`), `reviewer_label` (or `reviewer_name`), `mapping_justification`, `mapping_tool`, `mapping_tool_version` | Copied to `mapping_metadata` for rows with a `target_concept_id` |
+| `mapping_justification` | **Required on every row with a target**: a SEMAPV identifier such as `semapv:ManualMappingCuration`. A blank or invalid value is an error with the sheet and row, `check-sheet` reports it and the build stops (`justification_issues.csv`). Nothing is filled in by default |
+| `confidence`, `author_label` (or `author_name`), `reviewer_label` (or `reviewer_name`), `mapping_tool`, `mapping_tool_version` | Copied to `mapping_metadata` for rows with a `target_concept_id` |
+
+Every field's type, accepted values, aliases and examples are in [mapping-fields.md](docs/mapping-fields.md); where each lands in the OMOP tables is in the [metadata crosswalk](docs/omop-metadata-crosswalk.md).
 
 These alternative column names are also accepted: `source_concept_code` and `subject_id` for `source_code`; `subject_label` for `source_description`; `source_system` for `source_code_set`; `source_concept_class` for `source_concept_class_id`; `object_id` for `target_concept_id`. If both names of a pair are present, a blank cell takes the other column's value and two different values stop the build. Rows with a blank code or description, a target ID that can't be found, or a missing or unknown relationship are rejected. The build summary counts them by reason and prints the first few.
 
@@ -102,6 +105,7 @@ Predicates may be written with or without the `skos:` prefix (`exactMatch` or `s
 | `classes` | Map from `source_code_set` to concept class |
 | `rename` | Shorter replacements for long domain and class names |
 | `legacy_dir` | Existing delta CSVs, used by `import-legacy` and by projects without a sheet |
+| `publish_mappings` | `false` leaves `Mappings/` out of the release zip and the tagged files (default: published) |
 
 ### Renaming long names
 Domain and class IDs are limited by the core table column lengths (20 characters in the standard OMOP schema). A build or import with a longer value stops and lists it. Fix it in the sheet, or map it in `project.yml`:
