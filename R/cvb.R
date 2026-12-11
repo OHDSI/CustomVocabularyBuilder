@@ -367,6 +367,11 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
   t_start <- Sys.time()
   lap <- function(what) message(sprintf("[%5.0fs] %s", as.numeric(Sys.time() - t_start, units = "secs"), what))
+  # the sheets carry no concept ids, so a sheet build without the published rows would number every concept afresh
+  if (!is.null(src) && !is.null(p$legacy_dir) &&
+      as.integer(jq(con, render("SELECT count(*) AS n FROM @delta.concept_delta WHERE project_id = @project", id))$n) == 0)
+    stop("project ", id, " has a legacy_dir but no concepts in the database: run `bin/cvb import-legacy ", id,
+         "` first, so concepts keep their published ids", call. = FALSE)
   prep <- if (is.null(src)) prepare_import(con, id, p, pkg) else prepare_sheet(con, id, p, src, out, pkg, max_deprecate)
   lap("inputs read and staged")
   sources <- prep$sources

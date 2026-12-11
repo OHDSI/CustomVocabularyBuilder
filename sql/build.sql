@@ -39,20 +39,20 @@ free AS (
 SELECT free.concept_id, n.id, n.name FROM n JOIN free USING (rn);
 INSERT INTO reserved SELECT concept_id FROM new_vocab;
 INSERT INTO @delta.concept_delta
-SELECT @project, concept_id, name, 'Metadata', 'Vocabulary', 'Vocabulary', 'S', 'OMOP generated', current_date, '2099-12-31', NULL FROM new_vocab;
+SELECT @project, concept_id, name, 'Metadata', 'Vocabulary', 'Vocabulary', NULL, 'OMOP generated', current_date, '2099-12-31', NULL FROM new_vocab;
 INSERT INTO @delta.vocabulary_delta
 SELECT @project, id, name, 'OMOP generated', current_date::text, concept_id FROM new_vocab;
 DROP TABLE new_vocab;
 
 -- concepts for vocabulary, domain and class rows whose id in this project's block has no concept
--- (the code is the row's id, so codes stay unique within the metadata vocabulary)
-WITH m (concept_id, name, vocabulary_id, code) AS (
-  SELECT vocabulary_concept_id, vocabulary_name, 'Vocabulary', vocabulary_id FROM @delta.vocabulary_delta WHERE project_id = @project
-  UNION ALL SELECT domain_concept_id, domain_name, 'Domain', domain_id FROM @delta.domain_delta WHERE project_id = @project
-  UNION ALL SELECT concept_class_concept_id, concept_class_name, 'Concept Class', concept_class_id
+-- (OMOP convention: metadata concepts are non-standard and coded 'OMOP generated'; check 03 exempts them from code uniqueness)
+WITH m (concept_id, name, vocabulary_id) AS (
+  SELECT vocabulary_concept_id, vocabulary_name, 'Vocabulary' FROM @delta.vocabulary_delta WHERE project_id = @project
+  UNION ALL SELECT domain_concept_id, domain_name, 'Domain' FROM @delta.domain_delta WHERE project_id = @project
+  UNION ALL SELECT concept_class_concept_id, concept_class_name, 'Concept Class'
     FROM @delta.concept_class_delta WHERE project_id = @project),
 x AS (INSERT INTO @delta.concept_delta
-  SELECT @project, m.concept_id, m.name, 'Metadata', m.vocabulary_id, m.vocabulary_id, NULL, m.code, current_date, '2099-12-31', NULL
+  SELECT @project, m.concept_id, m.name, 'Metadata', m.vocabulary_id, m.vocabulary_id, NULL, 'OMOP generated', current_date, '2099-12-31', NULL
   FROM m JOIN @delta.project r ON r.project_id = @project AND m.concept_id >= r.id_start AND m.concept_id < r.id_end
   WHERE NOT EXISTS (SELECT 1 FROM @views.concept c WHERE c.concept_id = m.concept_id)
   ON CONFLICT (concept_id) DO NOTHING RETURNING 1)
@@ -77,10 +77,19 @@ free AS (
 SELECT free.concept_id, n.* FROM n JOIN free USING (rn);
 INSERT INTO reserved SELECT concept_id FROM new_rel;
 INSERT INTO @delta.concept_delta
-SELECT @project, concept_id, rname, 'Metadata', 'OMOP Extension', 'Relationship', 'S', rid, current_date, '2099-12-31', NULL FROM new_rel;
+SELECT @project, concept_id, rname, 'Metadata', 'Relationship', 'Relationship', NULL, 'OMOP generated', current_date, '2099-12-31', NULL FROM new_rel;
 INSERT INTO @delta.relationship_delta SELECT @project, rid, rname, ih, da, rev, concept_id FROM new_rel;
 INSERT INTO summary SELECT 'relationships defined', count(*) FROM new_rel HAVING count(*) > 0;
 DROP TABLE new_rel;
+
+-- metadata concepts made by earlier builds or imports are brought to the OMOP convention: never Standard, coded 'OMOP generated',
+-- and relationship concepts in vocabulary 'Relationship'
+WITH x AS (UPDATE @delta.concept_delta SET standard_concept = NULL, concept_code = 'OMOP generated',
+    vocabulary_id = CASE WHEN concept_class_id = 'Relationship' THEN 'Relationship' ELSE vocabulary_id END
+  WHERE project_id = @project AND domain_id = 'Metadata'
+    AND (standard_concept IS NOT NULL OR concept_code <> 'OMOP generated' OR (concept_class_id = 'Relationship' AND vocabulary_id <> 'Relationship'))
+  RETURNING 1)
+INSERT INTO summary SELECT 'metadata concepts corrected to the OMOP convention', count(*) FROM x HAVING count(*) > 0;
 
 -- staged source rows
 CREATE OR REPLACE FUNCTION pg_temp.btrim_ws(t text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT regexp_replace(t, ''^\s+|\s+$'', '''', ''g'')';
@@ -218,6 +227,11 @@ UPDATE cn SET domain_id = d.domain_id FROM @delta.concept_delta d
 WHERE cn.domain_id IS NULL AND cn.concept_id = d.concept_id;
 INSERT INTO summary SELECT 'rejected: concept without domain', count(*) FROM cn WHERE domain_id IS NULL HAVING count(*) > 0;
 DELETE FROM cn WHERE domain_id IS NULL;
+-- a domain or class must exist in the core vocabulary or in the project's own rows (a new project's custom ones come from import-legacy)
+INSERT INTO abort SELECT 'the sheet uses domains that are not defined: ' || string_agg(DISTINCT cn.domain_id, ', ')
+FROM cn WHERE NOT EXISTS (SELECT 1 FROM @views.domain d WHERE d.domain_id = cn.domain_id) HAVING count(*) > 0;
+INSERT INTO abort SELECT 'the sheet uses concept classes that are not defined: ' || string_agg(DISTINCT cn.class_id, ', ')
+FROM cn WHERE NOT EXISTS (SELECT 1 FROM @views.concept_class c WHERE c.concept_class_id = cn.class_id) HAVING count(*) > 0;
 -- every mapping row needs a SEMAPV mapping_justification; none is filled in by default
 CREATE TEMP TABLE justification_issue AS
 SELECT s.src_file, s.src_row, s.code AS source_code, s.justification AS mapping_justification,
@@ -378,9 +392,10 @@ WITH x AS (DELETE FROM @delta.concept_synonym_delta s
 INSERT INTO summary SELECT 'synonyms deleted', count(*) FROM x;
 
 -- ancestors: custom standard concepts, their Is a paths (through core via concept_ancestor), and direct custom parents of core concepts
+-- a concept that 'Is a' itself adds no ancestry; left in, it would inflate the levels of separation to the depth limit (check 24 still reports it)
 CREATE TEMP TABLE pc AS
 SELECT concept_id_1 AS child, concept_id_2 AS parent FROM @delta.concept_relationship_delta
-WHERE project_id = @project AND relationship_id = 'Is a' AND invalid_reason IS NULL;
+WHERE project_id = @project AND relationship_id = 'Is a' AND invalid_reason IS NULL AND concept_id_1 <> concept_id_2;
 CREATE TEMP TABLE custom AS SELECT concept_id FROM @delta.concept_delta WHERE project_id = @project;
 -- a cycle among the project's own Is a edges would make the ancestor build run to its depth limit, so it stops the build here
 INSERT INTO abort
