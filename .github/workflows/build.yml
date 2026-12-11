@@ -27,7 +27,7 @@ jobs:
     name: Dry run ${{ inputs.project }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Check the project exists
         env:
           PROJECT: ${{ inputs.project }}
@@ -39,7 +39,7 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -54,17 +54,23 @@ jobs:
           else
             echo "No mapping sheet for this project"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: sheet-check-${{ inputs.project }}
           path: release/${{ inputs.project }}/sheet_check.csv
           if-no-files-found: ignore
       - run: bin/cvb build ${{ inputs.project }} --dry-run
-      - uses: actions/upload-artifact@v4
+      - name: Show the validation results on the run page
+        if: always()
+        run: |
+          # the run page cannot show the SVG, so the build writes the same picture in text
+          f=release/${{ inputs.project }}/review/validation_summary.md
+          [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v6
         with:
           name: review-${{ inputs.project }}
           path: release/${{ inputs.project }}/review/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: package-${{ inputs.project }}
           path: release/${{ inputs.project }}/package/
@@ -80,7 +86,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Check the project exists
         env:
           PROJECT: ${{ inputs.project }}
@@ -92,7 +98,7 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'

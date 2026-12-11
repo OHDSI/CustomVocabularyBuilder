@@ -390,9 +390,12 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
       utils::write.csv(jq(con, render(read_sql(f), id)), file.path(rv, sub("sql$", "csv", basename(f))), row.names = FALSE, na = "")
     lap("review files written")
     if (!is.null(src)) write_row_report(con, rv, file.path(pkg, "Provenance"))
-    failed <- failed_checks(run_checks(con, id, rv))
+    prev <- if (file.exists(file.path(rv, "validation.csv"))) utils::read.csv(file.path(rv, "validation.csv"), stringsAsFactors = FALSE)
+    res <- run_checks(con, id, rv)
+    failed <- failed_checks(res)
     lap("validation checks done")
     if (length(failed)) aborts <- c(aborts, paste("validation failed:", paste(failed, collapse = ", ")))
+    write_validation_report(res, rv, id, aborts, prev, dry_run)
     if (length(aborts) && !dry_run) stop(paste(aborts, collapse = "; "), call. = FALSE)
     if (length(aborts)) {
       writeLines(aborts, file.path(rv, "would_abort.txt"))

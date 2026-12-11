@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 source("R/cvb.R")
 source("R/check_sheet.R")
+source("R/report.R")
 a <- commandArgs(TRUE)
 if (identical(a[1], "check-sheet")) {   # reads the sheets only; add --db to also check against the vocabulary tables
   f <- which(a == "--file")
