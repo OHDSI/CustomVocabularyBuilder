@@ -2,8 +2,28 @@ project_id: o3
 id_start: 2111500000
 id_end: 2111600000
 vocabularies:
-  - {id: TG263, name: AAPM TG-263 structure nomenclature}
-  - {id: O3 Data Elements, name: O3 Data Elements}
+  - id: TG263
+    name: AAPM TG-263 structure nomenclature
+    rights_holder: American Association of Physicists in Medicine (AAPM)
+    attribution: Adapted from the AAPM Task Group 263 Structure Spreadsheet.
+    source_url: https://www.aapm.org/pubs/reports/rpt_263_supplemental/
+    source_version: "2017-08-15"
+    constraints: >-
+      Redistribution terms for the Structure Spreadsheet pending confirmation.
+      The AAPM report reserves all rights. The separate journal article
+      (https://doi.org/10.1016/j.ijrobp.2017.12.013) is available under CC BY-NC-ND 4.0.
+  - id: O3 Data Elements
+    name: O3 Data Elements
+    license: CC BY 4.0
+    license_url: https://creativecommons.org/licenses/by/4.0/
+    attribution: >-
+      Adapted from the Operational Ontology for Oncology (O3), developed under the
+      AAPM Big Data Subcommittee. Cite Mayo CS et al. (2023),
+      https://doi.org/10.1016/j.ijrobp.2023.05.033.
+    source_url: https://github.com/o3-core/O3_Standard
+    constraints: >-
+      CC BY 4.0 applies to the upstream O3 Standard files. Give credit and indicate changes.
+      The Board of Regents of the University of Michigan maintains the O3 license.
 sheet:
   - "https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/export?format=csv&gid=1047042325"
 relationships: "https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/export?format=csv&gid=75584082"
