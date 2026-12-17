@@ -109,8 +109,29 @@ Predicates may be written with or without the `skos:` prefix (`exactMatch` or `s
 | `concept_classes` | Custom concept classes to create: a list of `{id, name}`, or the URL of a tab with one row per class |
 | `domains` | Custom domains to create: a list of `{id, name}`, or the URL of a tab with one row per domain |
 | `rename` | Shorter replacements for long domain and class names |
+| `license`, `license_url`, `rights_holder`, `attribution`, `source_url`, `source_version`, `constraints` | Optional, inside each `vocabulary` entry: source and licence details (see below) |
 | `legacy_dir` | Existing delta CSVs, used by `import-legacy` and by projects without a sheet |
 | `publish_mappings` | `false` leaves `Mappings/` out of the release zip and the tagged files (default: published) |
+
+### Recording sources and licences
+Each vocabulary entry in `project.yml` can say where it comes from and under what terms it may be reused. All fields are optional text:
+
+```yaml
+vocabularies:
+  - id: TG263
+    name: AAPM TG-263 structure nomenclature
+    license: CC BY 4.0
+    license_url: https://creativecommons.org/licenses/by/4.0/
+    rights_holder: AAPM
+    attribution: "Adapted from AAPM TG-263 ..."
+    source_url: https://example.org/tg263
+    source_version: "2018"
+    constraints: "Redistribution requires ..."
+```
+
+- `Provenance/LICENSES.md` in the package lists these for every vocabulary, with "not recorded" for any that is blank, and `manifest.json` carries them under `vocabularies`.
+- `source_url` is written to the vocabulary's `vocabulary_reference`, and `source_version` to `vocabulary_version` (the build date if blank), in a sheet build.
+- A build prints `warning: no licence recorded` for a vocabulary with no `license`, and lists those in `license_not_recorded` in the manifest. It is not an error.
 
 ### Defining custom concept classes and domains
 A sheet may use a domain or concept class that the core vocabulary doesn't have. Declare it in `project.yml` and the build creates it, so `import-legacy` isn't needed:

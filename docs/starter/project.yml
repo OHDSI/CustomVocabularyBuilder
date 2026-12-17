@@ -2,6 +2,16 @@
 project_id: example                      # lower case letters, digits and underscores; the same as the folder name
 id_start: 2140000000                     # your reserved block of concept IDs: [id_start, id_end). Pick a free one from the README table
 id_end: 2140100000
-vocabulary: {id: EXAMPLE, name: "Example Vocabulary"}     # id: up to 20 characters
+vocabulary:                              # id: up to 20 characters
+  id: EXAMPLE
+  name: "Example Vocabulary"
+  # Where the content comes from and the terms for reusing it. All optional, but a build warns if `license` is missing.
+  # license: "CC BY 4.0"                                   # short name of the licence
+  # license_url: "https://creativecommons.org/licenses/by/4.0/"
+  # rights_holder: "Example Organisation"
+  # attribution: "Credit line users must show"
+  # source_url: "https://example.org/source"              # becomes the vocabulary reference
+  # source_version: "2026"                                # defaults to the build date
+  # constraints: "Any limits on reuse or redistribution"
 # sheet: "https://docs.google.com/spreadsheets/d/<sheet id>/export?format=csv&gid=<tab id>"   # add once the sheet is shared by link
 # For a vocabulary that already has published concept IDs, also set legacy_dir (see the guide)

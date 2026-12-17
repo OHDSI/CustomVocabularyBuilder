@@ -108,3 +108,22 @@ test_that("concept classes and domains come from an inline list or a tab", {
   expect_error(resolve_defs(tab, "domains", dest = tempfile(fileext = ".csv")), "no id column")
   expect_error(resolve_defs(c("a", "b"), "domains"), "list of")
 })
+
+test_that("vocabulary licence details are read, listed and written to Provenance", {
+  p <- list(project_id = "demo", vocabularies = list(
+    list(id = "TG263", name = "AAPM TG-263", license = " CC BY 4.0 ", license_url = "https://creativecommons.org/licenses/by/4.0/",
+         rights_holder = "AAPM", source_url = "https://example.org/tg263", source_version = "2018"),
+    list(id = "O3", name = "O3 Data Elements")))
+  x <- vocab_license(p$vocabularies[[1]])
+  expect_equal(x$license, "CC BY 4.0")
+  expect_true(is.na(x$attribution))
+  expect_equal(license_gaps(p), "O3")
+  expect_equal(license_gaps(list(vocabulary = list(id = "W", name = "W", license = "MIT"))), character())
+  expect_error(vocab_license(list(id = "X", license = c("a", "b"))), "single text value")
+
+  d <- tempfile(); write_licenses(p, d)
+  md <- readLines(file.path(d, "Provenance", "LICENSES.md"))
+  expect_true("## TG263 (AAPM TG-263)" %in% md)
+  expect_true("- **Rights holder:** AAPM" %in% md)
+  expect_true("- **Licence:** not recorded" %in% md)
+})

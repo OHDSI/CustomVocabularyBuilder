@@ -272,7 +272,44 @@ write_ontology <- function(con, id, dir) {
   }
 }
 
+# Source and licence details a project may record on each vocabulary in project.yml (all optional).
+license_fields <- c(license = "Licence", license_url = "Licence URL", rights_holder = "Rights holder", attribution = "Attribution",
+                    source_url = "Source", source_version = "Source version", constraints = "Constraints on reuse")
+
+vocab_list <- function(p) if (is.null(p$vocabularies)) list(p$vocabulary) else p$vocabularies
+
+# One vocabulary's recorded details as a named list (NA where nothing is recorded).
+vocab_license <- function(v) {
+  out <- lapply(names(license_fields), function(f) {
+    x <- v[[f]]
+    if (is.null(x)) return(NA_character_)
+    if (!is.character(x) || length(x) != 1) stop("`", f, "` of vocabulary ", v$id, " in project.yml must be a single text value", call. = FALSE)
+    if (nzchar(trimws(x))) trimws(x) else NA_character_
+  })
+  c(list(vocabulary_id = v$id, vocabulary_name = if (is.null(v$name)) NA_character_ else v$name), setNames(out, names(license_fields)))
+}
+
+# Vocabularies with no licence recorded.
+license_gaps <- function(p) {
+  v <- lapply(vocab_list(p), vocab_license)
+  vapply(Filter(function(x) is.na(x$license), v), `[[`, "", "vocabulary_id")
+}
+
+# Provenance/LICENSES.md: the recorded details of every vocabulary in the package.
+write_licenses <- function(p, dir) {
+  dir.create(file.path(dir, "Provenance"), recursive = TRUE, showWarnings = FALSE)
+  one <- function(v) {
+    x <- vocab_license(v)
+    c(paste0("## ", x$vocabulary_id, if (!is.na(x$vocabulary_name)) paste0(" (", x$vocabulary_name, ")")), "",
+      vapply(names(license_fields), function(f) paste0("- **", license_fields[[f]], ":** ", if (is.na(x[[f]])) "not recorded" else x[[f]]), ""), "")
+  }
+  writeLines(c(paste0("# Sources and licences: ", p$project_id), "",
+               "Recorded in `project.yml`. A value that says \"not recorded\" has not been confirmed; check with the vocabulary's owner before reuse.", "",
+               unlist(lapply(vocab_list(p), one))), file.path(dir, "Provenance", "LICENSES.md"))
+}
+
 write_manifest <- function(con, id, dir, sources, aborts, candidate = TRUE) {
+  p <- projects()[[id]]
   commit <- Sys.getenv("GITHUB_SHA")
   if (!nzchar(commit)) commit <- tryCatch(system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE)[1],
                                           error = function(e) NA_character_, warning = function(w) NA_character_)
@@ -288,6 +325,8 @@ write_manifest <- function(con, id, dir, sources, aborts, candidate = TRUE) {
     build_commit = commit,
     core_vocabulary_version = jq(con, render("SELECT vocabulary_version FROM @core.vocabulary WHERE vocabulary_id = 'None'"))$vocabulary_version[1],
     would_abort = as.list(aborts),
+    vocabularies = lapply(vocab_list(p), vocab_license),
+    license_not_recorded = as.list(license_gaps(p)),
     inputs = data.frame(file = file.path("Mappings", names(sources)), source = unname(sources),
                         md5 = unname(tools::md5sum(file.path(dir, "Mappings", names(sources))))),
     outputs = data.frame(file = c(file.path("Ontology", files("Ontology")), file.path("Provenance", files("Provenance"))),
@@ -350,11 +389,15 @@ prepare_sheet <- function(con, id, p, src, out, pkg, max_deprecate) {
   check_lengths(con, "concept_delta", data.frame(domain_id = d$source_domain, concept_class_id = d$source_concept_class_id,
                                                   vocabulary_id = d$source_vocabulary_id))
   refresh_views(con, id)
-  vocabs <- if (is.null(p$vocabularies)) list(p$vocabulary) else p$vocabularies
+  vocabs <- vocab_list(p)
+  vl <- lapply(vocabs, vocab_license)
   cfg <- c(vocabulary = vocabs[[1]]$id, provider = sub("/export.*", "", src[1]), max_deprecate = max_deprecate,
            force_vocabulary = isTRUE(p$force_vocabulary),
            id_split = if (is.null(p$id_split)) p$id_start + (p$id_end - p$id_start) %/% 2L else p$id_split)
-  temp_table(con, "vocabs", data.frame(ord = seq_along(vocabs), id = vapply(vocabs, `[[`, "", "id"), name = vapply(vocabs, `[[`, "", "name")))
+  check_lengths(con, "vocabulary_delta", data.frame(vocabulary_reference = vapply(vl, `[[`, "", "source_url"),
+                                                     vocabulary_version = vapply(vl, `[[`, "", "source_version")))
+  temp_table(con, "vocabs", data.frame(ord = seq_along(vocabs), id = vapply(vocabs, `[[`, "", "id"), name = vapply(vocabs, `[[`, "", "name"),
+                                       reference = vapply(vl, `[[`, "", "source_url"), version = vapply(vl, `[[`, "", "source_version")))
   rd <- if (is.null(p$relationships)) NULL else read.csv(local[["relationships.csv"]], colClasses = "character", na.strings = character(0), check.names = FALSE)
   if (is.null(rd)) executeSql(con, "DROP TABLE IF EXISTS rel_defs; CREATE TEMP TABLE rel_defs (relationship_id text, relationship_name text,
     is_hierarchical text, defines_ancestry text, reverse_relationship_id text)", progressBar = FALSE, reportOverallTime = FALSE)
@@ -448,6 +491,9 @@ build <- function(con, id, src = projects()[[id]]$sheet, dry_run = FALSE, max_de
       writeLines(aborts, file.path(rv, "would_abort.txt"))
       message(paste("would abort:", aborts, collapse = "\n"))
     }
+    gaps <- license_gaps(p)
+    if (length(gaps)) message("warning: no licence recorded in project.yml for: ", paste(gaps, collapse = ", "))
+    write_licenses(p, pkg)
     # the package is written from the open transaction, so a release holds exactly what is committed
     write_ontology(con, id, file.path(pkg, "Ontology"))
     # local file paths are reduced to their names so they are not published

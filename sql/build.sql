@@ -508,8 +508,10 @@ LEFT JOIN cn c ON c.vocabulary_id = s.vocabulary_id AND c.ckey = s.ckey
 LEFT JOIN row_tcn tc ON tc.ord = s.ord
 LEFT JOIN old_rel o ON o.concept_id_1 = c.concept_id AND o.concept_id_2 = coalesce(s.target_id, tc.t) AND o.relationship_id = s.rel_eff;
 
-UPDATE @delta.vocabulary_delta SET vocabulary_version = current_date::text
-WHERE project_id = @project AND vocabulary_id IN (SELECT id FROM vocabs);
+-- the version is the build date unless project.yml gives a source_version; the reference is the source_url when one is given
+UPDATE @delta.vocabulary_delta d SET vocabulary_version = coalesce(v.version, current_date::text),
+  vocabulary_reference = coalesce(v.reference, d.vocabulary_reference)
+FROM vocabs v WHERE d.project_id = @project AND d.vocabulary_id = v.id;
 
 -- guard against a bad or empty source wiping out the delta
 INSERT INTO abort
