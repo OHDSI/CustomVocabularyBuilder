@@ -155,6 +155,8 @@ check_sheet_db <- function(con, d, p, project) {
   }
   dom <- query(con, "SELECT domain_id FROM @core.domain UNION SELECT domain_id FROM @delta.domain_delta")[[1]]
   cls <- query(con, "SELECT concept_class_id FROM @core.concept_class UNION SELECT concept_class_id FROM @delta.concept_class_delta")[[1]]
+  dom <- c(dom, vapply(p$domains, `[[`, "", "id"))
+  cls <- c(cls, vapply(p$concept_classes, `[[`, "", "id"))
   for (s in unique(d$sheet)) {
     i <- d$sheet == s
     add(s, d$row[i & d$source_domain != "" & !d$source_domain %in% dom], "source_domain", "error", "domain does not exist in the vocabulary")
@@ -187,6 +189,8 @@ check_project_sheets <- function(id, src = NULL, con = NULL) {
   dir <- file.path("release", id, "sheet_check")
   local <- mapply(snapshot, src, file.path(dir, sprintf("mapping_%02d.csv", seq_along(src))))
   labels <- ifelse(grepl("gid=", src), sprintf("sheet %d (gid %s)", seq_along(src), sub(".*gid=([0-9]+).*", "\\1", src)), sprintf("sheet %d", seq_along(src)))
+  for (k in c("concept_classes", "domains"))
+    p[[k]] <- resolve_defs(p[[k]], k, p$rename[[if (k == "domains") "domain" else "class"]], file.path(dir, paste0(k, ".csv")))
   res <- check_sheet(local, labels, p, con, id)
   report_sheet_check(res, file.path("release", id, "sheet_check.csv"))
   res

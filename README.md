@@ -106,9 +106,32 @@ Predicates may be written with or without the `skos:` prefix (`exactMatch` or `s
 | `sheet` | Mapping sheet URL or list of URLs |
 | `relationships` | URL of a custom relationship definitions tab |
 | `classes` | Map from `source_code_set` to concept class |
+| `concept_classes` | Custom concept classes to create: a list of `{id, name}`, or the URL of a tab with one row per class |
+| `domains` | Custom domains to create: a list of `{id, name}`, or the URL of a tab with one row per domain |
 | `rename` | Shorter replacements for long domain and class names |
 | `legacy_dir` | Existing delta CSVs, used by `import-legacy` and by projects without a sheet |
 | `publish_mappings` | `false` leaves `Mappings/` out of the release zip and the tagged files (default: published) |
+
+### Defining custom concept classes and domains
+A sheet may use a domain or concept class that the core vocabulary doesn't have. Declare it in `project.yml` and the build creates it, so `import-legacy` isn't needed:
+
+```yaml
+concept_classes:
+  - {id: Anatomic Group, name: Anatomic Group}
+  - {id: Major Category, name: TG263 major category}
+domains:
+  - {id: Environment Feature, name: Environment Feature}
+```
+
+Or point at a tab of the workbook, as `relationships` does:
+
+```yaml
+concept_classes: "https://docs.google.com/spreadsheets/d/<id>/export?format=csv&gid=<tab>"
+```
+
+The tab needs a `concept_class_id` column (`class_id`, `concept_class`, `class` or `id` also work) and may have a `concept_class_name` column (or `class_name`, `name`); a blank or missing name uses the id. For domains the columns are `domain_id` (or `domain`, `id`) and `domain_name` (or `name`). Ids on the tab go through `rename:`, and the tab is saved with the other inputs as `Mappings/concept_classes.csv` or `Mappings/domains.csv`.
+
+Each one gets a concept ID from the end of the project's block, plus a `Metadata` concept, the same way the vocabularies do. One that already exists in the core vocabulary or the project's delta is left alone, so builds can be repeated; a changed `name` does not update an existing one. IDs are limited to the core column lengths (see below), and the sheet's values must match them exactly (after any `rename`).
 
 ### Renaming long names
 Domain and class IDs are limited by the core table column lengths (20 characters in the standard OMOP schema). A build or import with a longer value stops and lists it. Fix it in the sheet, or map it in `project.yml`:
@@ -121,7 +144,7 @@ rename:
     Geometry Relationship: Geometry Relation
 ```
 
-Names must match exactly. The replacement is applied to the sheet's domain and class columns, and to the legacy CSVs when they are loaded; the sheet itself is not changed. Renaming does not create a domain or class: it must already exist in the core or the project's delta tables.
+Names must match exactly. The replacement is applied to the sheet's domain and class columns, and to the legacy CSVs when they are loaded; the sheet itself is not changed. Renaming does not create a domain or class: it must already exist in the core or the project's delta tables, or be declared under `concept_classes` or `domains`.
 
 ### Custom relationships
 To use relationships that the core vocabulary lacks, add a tab with these columns and set its CSV export URL as `relationships`:

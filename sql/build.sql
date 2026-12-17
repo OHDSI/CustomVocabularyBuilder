@@ -1,4 +1,4 @@
-DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.justification_issue, pg_temp.old_meta, pg_temp.dom_pair, pg_temp.dom_agg, pg_temp.domain_resolution, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
+DROP TABLE IF EXISTS pg_temp.old_syn, pg_temp.justification_issue, pg_temp.old_meta, pg_temp.dom_pair, pg_temp.dom_agg, pg_temp.domain_resolution, pg_temp.id_mismatch, pg_temp.row_report, pg_temp.row_tcn, pg_temp.want_meta, pg_temp.new_vocab, pg_temp.new_def, pg_temp.new_rel, pg_temp.src, pg_temp.tgt, pg_temp.src_ok, pg_temp.src_reject, pg_temp.cn, pg_temp.ex, pg_temp.keys, pg_temp.want_s2c, pg_temp.want_rel, pg_temp.want_anc, pg_temp.want_syn, pg_temp.pc, pg_temp.custom, pg_temp.up, pg_temp.up_core, pg_temp.core_anc, pg_temp.summary, pg_temp.abort, pg_temp.id_base, pg_temp.reserved, pg_temp.old_concept, pg_temp.old_rel;
 CREATE TEMP TABLE summary (step text, n bigint);
 CREATE TEMP TABLE abort (reason text);
 CREATE TEMP TABLE old_concept AS SELECT concept_id, concept_code, concept_name, domain_id, concept_class_id, invalid_reason, standard_concept
@@ -43,6 +43,28 @@ SELECT @project, concept_id, name, 'Metadata', 'Vocabulary', 'Vocabulary', NULL,
 INSERT INTO @delta.vocabulary_delta
 SELECT @project, id, name, 'OMOP generated', current_date::text, concept_id FROM new_vocab;
 DROP TABLE new_vocab;
+
+-- custom concept classes and domains declared in project.yml: those found neither in the core vocabulary nor in the project's
+-- own rows get a free id from the end of the block, as the vocabularies do; existing ones are left as they are
+CREATE TEMP TABLE new_def AS
+WITH n AS (
+  SELECT d.kind, d.id, d.name, row_number() OVER (ORDER BY d.ord) AS rn FROM meta_defs d
+  WHERE NOT EXISTS (SELECT 1 FROM @views.concept_class x WHERE d.kind = 'class' AND x.concept_class_id = d.id)
+    AND NOT EXISTS (SELECT 1 FROM @views.domain x WHERE d.kind = 'domain' AND x.domain_id = d.id)),
+free AS (
+  SELECT g AS concept_id, row_number() OVER (ORDER BY g DESC) AS rn FROM @delta.project r,
+    LATERAL generate_series(r.id_end - 1, (r.id_end - 1 - (SELECT count(*) FROM n) - (SELECT count(*) FROM reserved))::integer, -1) g
+  WHERE r.project_id = @project AND NOT EXISTS (SELECT 1 FROM reserved x WHERE x.concept_id = g))
+SELECT free.concept_id, n.kind, n.id, n.name FROM n JOIN free USING (rn);
+INSERT INTO abort SELECT 'the project block has no free ids for the declared classes and domains'
+WHERE (SELECT count(*) FROM meta_defs d WHERE NOT EXISTS (SELECT 1 FROM @views.concept_class x WHERE d.kind = 'class' AND x.concept_class_id = d.id)
+    AND NOT EXISTS (SELECT 1 FROM @views.domain x WHERE d.kind = 'domain' AND x.domain_id = d.id)) > (SELECT count(*) FROM new_def);
+INSERT INTO @delta.concept_class_delta SELECT @project, id, name, concept_id FROM new_def WHERE kind = 'class';
+INSERT INTO @delta.domain_delta SELECT @project, id, name, concept_id FROM new_def WHERE kind = 'domain';
+INSERT INTO reserved SELECT concept_id FROM new_def;
+INSERT INTO summary SELECT 'concept classes defined', count(*) FROM new_def WHERE kind = 'class' HAVING count(*) > 0;
+INSERT INTO summary SELECT 'domains defined', count(*) FROM new_def WHERE kind = 'domain' HAVING count(*) > 0;
+DROP TABLE new_def;
 
 -- concepts for vocabulary, domain and class rows whose id in this project's block has no concept
 -- (OMOP convention: metadata concepts are non-standard and coded 'OMOP generated'; check 03 exempts them from code uniqueness)

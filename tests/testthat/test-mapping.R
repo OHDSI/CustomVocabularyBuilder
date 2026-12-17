@@ -88,3 +88,23 @@ test_that("check_sheet applies rename, flags alias conflicts and no-match target
   expect_true(any(res$row == 3 & res$problem == "the same column is given under two names with different values"))
   expect_true(any(res$row == 4 & res$problem == "no match should have target_concept_id 0"))
 })
+
+test_that("concept classes and domains come from an inline list or a tab", {
+  inline <- list(list(id = "A", name = "Class A"))
+  expect_identical(resolve_defs(inline, "concept_classes"), inline)
+  expect_null(resolve_defs(NULL, "domains"))
+
+  tab <- tempfile(fileext = ".csv")
+  writeLines(c("Concept_Class_ID,Concept_Class_Name,Notes", "Anatomic Group,Anatomic group,x", "Long Class Name Here,,y", ",,z"), tab)
+  got <- resolve_defs(tab, "concept_classes", c("Long Class Name Here" = "Long Class"), tempfile(fileext = ".csv"))
+  expect_equal(vapply(got, `[[`, "", "id"), c("Anatomic Group", "Long Class"))
+  expect_equal(vapply(got, `[[`, "", "name"), c("Anatomic group", "Long Class Name Here"))
+
+  writeLines(c("domain,note", "Environment Feature,x"), tab)
+  got <- resolve_defs(tab, "domains", dest = tempfile(fileext = ".csv"))
+  expect_equal(got[[1]], list(id = "Environment Feature", name = "Environment Feature"))
+
+  writeLines(c("code,label", "a,b"), tab)
+  expect_error(resolve_defs(tab, "domains", dest = tempfile(fileext = ".csv")), "no id column")
+  expect_error(resolve_defs(c("a", "b"), "domains"), "list of")
+})

@@ -15,10 +15,11 @@ connect_db <- function() {
     password = Sys.getenv("PGPASSWORD"), extraSettings = if (nzchar(ssl)) paste0("sslmode=", ssl)))
 }
 
+# Every statement gets the same parameters, and most use only some of them, so SqlRender's warning about an unused one is noise.
 render <- function(sql, project = NULL) {
-  if (is.null(project)) return(SqlRender::render(sql, core = core_schema(), delta = delta_schema()))
+  if (is.null(project)) return(SqlRender::render(sql, warnOnMissingParameters = FALSE, core = core_schema(), delta = delta_schema()))
   stopifnot(grepl("^[a-z0-9_]+$", project))
-  SqlRender::render(gsub("@views.", paste0("@delta.", project, "_"), sql, fixed = TRUE),
+  SqlRender::render(gsub("@views.", paste0("@delta.", project, "_"), sql, fixed = TRUE), warnOnMissingParameters = FALSE,
                     core = core_schema(), delta = delta_schema(), project = paste0("'", project, "'"))
 }
 
@@ -294,6 +295,47 @@ write_manifest <- function(con, id, dir, sources, aborts, candidate = TRUE) {
   ), file.path(dir, "manifest.json"), auto_unbox = TRUE, pretty = TRUE, na = "null")
 }
 
+# A `concept_classes:` or `domains:` setting is a list of {id, name}, or the URL (or path) of a tab with one row per class or domain.
+# A tab is saved to `dest` and read here; its ids go through `rename:` like the sheet's own values, and the columns may be named
+# concept_class_id / concept_class_name (or class_id, class, id / name), domain_id / domain_name (or domain, id / name).
+# With no name column, the id is the name.
+resolve_defs <- function(spec, kind, rename = NULL, dest = NULL) {
+  if (is.null(spec) || is.list(spec)) return(spec)
+  if (!is.character(spec) || length(spec) != 1) stop("`", kind, "` in project.yml must be a list of {id, name} or one tab URL", call. = FALSE)
+  d <- utils::read.csv(snapshot(spec, dest), colClasses = "character", na.strings = character(0), check.names = FALSE)
+  names(d) <- tolower(trimws(names(d)))
+  want <- if (kind == "concept_classes") c("concept_class_id", "class_id", "concept_class", "class", "id")
+          else c("domain_id", "domain", "id")
+  nm <- if (kind == "concept_classes") c("concept_class_name", "class_name", "name") else c("domain_name", "name")
+  id_col <- intersect(want, names(d))[1]
+  if (is.na(id_col)) stop("the ", kind, " tab has no id column (expected one of ", paste(want, collapse = ", "), "); it has: ",
+                         paste(names(d), collapse = ", "), call. = FALSE)
+  name_col <- intersect(nm, names(d))[1]
+  ids <- trimws(d[[id_col]])
+  names_ <- if (is.na(name_col)) ids else ifelse(nzchar(trimws(d[[name_col]])), trimws(d[[name_col]]), ids)
+  keep <- nzchar(ids)
+  ids <- rename_values(ids[keep], rename)
+  Map(function(i, n) list(id = i, name = n), ids, names_[keep], USE.NAMES = FALSE)
+}
+
+# Concept classes and domains a project declares in project.yml (`concept_classes:` and `domains:`, each a list of {id, name}).
+# The build creates the ones that exist neither in the core vocabulary nor in the project's delta, with concept ids from the project's block.
+meta_defs <- function(con, p) {
+  one <- function(kind, defs) {
+    if (!length(defs)) return(NULL)
+    ok <- vapply(defs, function(x) is.character(x$id) && nzchar(trimws(x$id)) && is.character(x$name) && nzchar(trimws(x$name)), NA)
+    if (!all(ok)) stop("each `", kind, "` entry in project.yml needs a non-empty `id` and `name`", call. = FALSE)
+    data.frame(kind = kind, id = trimws(vapply(defs, `[[`, "", "id")), name = trimws(vapply(defs, `[[`, "", "name")))
+  }
+  d <- rbind(one("class", p$concept_classes), one("domain", p$domains))
+  if (is.null(d)) return(data.frame(ord = integer(), kind = character(), id = character(), name = character()))
+  d <- d[!duplicated(d[c("kind", "id")]), ]
+  d$ord <- seq_len(nrow(d))
+  check_lengths(con, "concept_class_delta", data.frame(concept_class_id = d$id[d$kind == "class"], concept_class_name = d$name[d$kind == "class"]))
+  check_lengths(con, "domain_delta", data.frame(domain_id = d$id[d$kind == "domain"], domain_name = d$name[d$kind == "domain"]))
+  d[c("ord", "kind", "id", "name")]
+}
+
 # A prepared source is the files it was read from plus `run`, which changes the delta inside the build transaction.
 prepare_sheet <- function(con, id, p, src, out, pkg, max_deprecate) {
   src <- unlist(src)
@@ -318,6 +360,11 @@ prepare_sheet <- function(con, id, p, src, out, pkg, max_deprecate) {
     is_hierarchical text, defines_ancestry text, reverse_relationship_id text)", progressBar = FALSE, reportOverallTime = FALSE)
   else temp_table(con, "rel_defs", rd[c("relationship_id", "relationship_name", "is_hierarchical", "defines_ancestry", "reverse_relationship_id")])
   temp_table(con, "cfg", data.frame(ckey = names(cfg), value = as.character(cfg)))
+  for (k in c("concept_classes", "domains")) {
+    if (is.character(p[[k]])) sources <- c(sources, setNames(p[[k]], paste0(k, ".csv")))
+    p[[k]] <- resolve_defs(p[[k]], k, p$rename[[if (k == "domains") "domain" else "class"]], file.path(pkg, "Mappings", paste0(k, ".csv")))
+  }
+  temp_table(con, "meta_defs", meta_defs(con, p))
   cl <- if (is.null(p$classes)) c(none = "") else unlist(p$classes)
   temp_table(con, "class_map", data.frame(code_set = names(cl), class_id = unname(cl)))
   temp_table(con, "src_raw", d)
