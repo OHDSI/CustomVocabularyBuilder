@@ -23,3 +23,17 @@ test_that("the cycle detection pattern finds cycles of any length and passes a d
   names(res) <- tolower(names(res))
   expect_equal(res$expected, res$actual)
 })
+
+test_that("the ancestor closure check uses the published core distances", {
+  skip_if(Sys.getenv("PGPASSWORD") == "", "needs a database")
+  con <- connect_db(); on.exit(disconnect(con))
+  jx(con, read_sql("../fixtures/qa/core_ancestor_distances.sql"))
+  check29 <- SqlRender::render(read_sql("../../sql/checks/29_ancestor_closure.sql"), warnOnMissingParameters = FALSE,
+                               core = "pg_temp", delta = "pg_temp", project = "'fixture'")
+  expect_equal(nrow(jq(con, check29)), 0)
+
+  jx(con, "UPDATE concept_ancestor_delta SET max_levels_of_separation = 9 WHERE ancestor_concept_id = 20;
+    DELETE FROM concept_ancestor_delta WHERE ancestor_concept_id = 11;
+    INSERT INTO concept_ancestor_delta VALUES ('fixture', 30, 101, 2, 2)")
+  expect_setequal(jq(con, check29)$issue, c("missing ancestor row", "wrong separation", "ancestor row without a path"))
+})
