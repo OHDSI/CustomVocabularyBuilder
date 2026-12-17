@@ -1,0 +1,10 @@
+project_id: o3
+id_start: 2111500000
+id_end: 2111600000
+vocabularies:
+  - {id: TG263, name: AAPM TG-263 structure nomenclature}
+  - {id: O3 Data Elements, name: O3 Data Elements}
+sheet:
+  - "https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/export?format=csv&gid=1047042325"
+relationships: "https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/export?format=csv&gid=75584082"
+concept_classes: "https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/export?format=csv&gid=885634518"
