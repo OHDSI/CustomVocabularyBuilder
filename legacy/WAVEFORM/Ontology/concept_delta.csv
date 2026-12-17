@@ -35,7 +35,6 @@ concept_id,concept_name,domain_id,vocabulary_id,concept_class_id,standard_concep
 2082499971,Low signal quality,Meas Value,WAVEFORM,Qualifier Value,S,WF100003,2025-12-05,2099-12-31,
 2082499972,sps,Unit,WAVEFORM,Unit,S,WF100004,2025-12-05,2099-12-31,
 2082499973,aVL,Waveform Metadata,WAVEFORM,WFE Lead,S,WF100008,2025-12-05,2099-12-31,
-2082499974,Diagnostic ECG,Procedure,WAVEFORM,Procedure,S,WF100002,2025-12-05,2099-12-31,
 2082499975,WFDB,Waveform Metadata,WAVEFORM,WFE File Format,S,WFDB,2025-12-05,2099-12-31,
 2082499976,BE2,Waveform Metadata,WAVEFORM,WFE File Format,S,BE2,2025-12-05,2099-12-31,
 2082499977,VX4,Waveform Metadata,WAVEFORM,WFE Lead,S,WF100022,2025-12-05,2099-12-31,

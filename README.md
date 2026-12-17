@@ -13,7 +13,7 @@ Projects reserve a block in the two-billion concept_id space (max 2.147b). A blo
 | OHDSI GIS  | 2.05150           | 2.05250         | [sheet 1](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1914144239), [sheet 2](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=379331907), [sheet 3](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1153370593), [relationship definitions](https://docs.google.com/spreadsheets/d/1_v1lShEJLtAhBBZEIv8fPTVKjyBOJ-NA_cibyAXMZG8/export?format=csv&gid=1368411041) |
 | MIMIC4     | 2.06150           | 2.06350         | [sheet](https://docs.google.com/spreadsheets/d/1LgNSwxx7uDjc6hAJb4m6o_6WvVmuBgH5QYzAqeS3aD0/edit?gid=1932813645) |
 | PSYCHIATRY | 2.07150           | 2.07250         | [sheet](https://docs.google.com/spreadsheets/d/1hWFDQ620buxGAZPXDPRHXbs-tz5m3zqEGWBgyCEPYtM/export?format=csv&gid=0) |
-| WAVEFORM   | 2.08150           | 2.08250         | to be confirmed |
+| WAVEFORM   | 2.08150           | 2.08250         | [sheet](https://docs.google.com/spreadsheets/d/1oHA_v3ejNQrv1vjkviUKzMQZX1hbt88bmMOG8Kpc4DE/export?format=csv&gid=9889984) |
 | DICOM      | 2.12800           | 2.12810         | none (medical imaging); built with `build dicom` from `legacy/DICOM/Ontology` |
 
 ## Requirements

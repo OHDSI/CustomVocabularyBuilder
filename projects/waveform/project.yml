@@ -3,3 +3,8 @@ id_start: 2081500000
 id_end: 2082500000
 legacy_dir: legacy/WAVEFORM/Ontology
 vocabulary: {id: WAVEFORM, name: "WAVEFORM Custom Terminology"}
+sheet:
+  - "https://docs.google.com/spreadsheets/d/1oHA_v3ejNQrv1vjkviUKzMQZX1hbt88bmMOG8Kpc4DE/export?format=csv&gid=9889984"
+relationships: "https://docs.google.com/spreadsheets/d/1oHA_v3ejNQrv1vjkviUKzMQZX1hbt88bmMOG8Kpc4DE/export?format=csv&gid=166283206"
+concept_classes: "https://docs.google.com/spreadsheets/d/1oHA_v3ejNQrv1vjkviUKzMQZX1hbt88bmMOG8Kpc4DE/export?format=csv&gid=54897056"
+domains: "https://docs.google.com/spreadsheets/d/1oHA_v3ejNQrv1vjkviUKzMQZX1hbt88bmMOG8Kpc4DE/export?format=csv&gid=1535107078"
