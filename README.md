@@ -15,8 +15,8 @@ Projects reserve a block in the two-billion concept_id space (max 2.147b). A blo
 | PSYCHIATRY | 2.07150           | 2.07250         | [sheet](https://docs.google.com/spreadsheets/d/1hWFDQ620buxGAZPXDPRHXbs-tz5m3zqEGWBgyCEPYtM/export?format=csv&gid=0) |
 | WAVEFORM   | 2.08150           | 2.08250         | [sheet](https://docs.google.com/spreadsheets/d/1oHA_v3ejNQrv1vjkviUKzMQZX1hbt88bmMOG8Kpc4DE/export?format=csv&gid=9889984) |
 | O3         | 2.11150           | 2.11160         | [TG263 mappings](https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/edit?gid=1047042325), [relationship definitions](https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/edit?gid=75584082), [concept classes](https://docs.google.com/spreadsheets/d/1_2V0doiJ38tsVXVS9ZQ-hD-2A-NjQb-iB-cZ4q_XJ1A/edit?gid=885634518) |
+| EVIQ       | 2.11160           | 2.11170         | [eviQ mappings](https://docs.google.com/spreadsheets/d/1nbbyGjRlJ7TCq_-3Pm6o2W1klr6BGHuzCCZPO404Kf8/export?format=csv&gid=1916103000), [relationship definitions](https://docs.google.com/spreadsheets/d/1nbbyGjRlJ7TCq_-3Pm6o2W1klr6BGHuzCCZPO404Kf8/export?format=csv&gid=1893842660), [concept classes](https://docs.google.com/spreadsheets/d/1nbbyGjRlJ7TCq_-3Pm6o2W1klr6BGHuzCCZPO404Kf8/export?format=csv&gid=955877149) |
 | DICOM      | 2.12800           | 2.12810         | none (medical imaging); built with `build dicom` from `legacy/DICOM/Ontology` |
-
 ## Requirements
 R with `DatabaseConnector`, `SqlRender`, `yaml` and `jsonlite`, and a JDK (needed by `rJava`). The PostgreSQL JDBC driver is downloaded on first use into `~/.cvb/jdbc` (override with `DATABASECONNECTOR_JAR_FOLDER`). The delta schema defaults to the core schema; set `CVB_SCHEMA` to change it (it may equal `CVB_CORE`; no schemas are created, so it must already exist) (and `CVB_CORE` for the core vocabulary schema). Set `PGSSLMODE=require` for a remote host that needs TLS.
 
