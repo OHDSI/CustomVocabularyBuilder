@@ -1,0 +1,21 @@
+project_id: eviq
+id_start: 2111600000
+id_end: 2111700000
+vocabularies:
+  - id: eviQ
+    name: eviQ cancer treatment protocols (AU)
+    license: CC BY-NC 4.0
+    license_url: https://creativecommons.org/licenses/by-nc/4.0/
+    rights_holder: State of New South Wales, acting through Cancer Institute NSW
+    attribution: >-
+      Adapted from eviQ Cancer Treatments Online, Cancer Institute NSW. eviQ protocol
+      identifiers are the source codes; source pages use https://www.eviq.org.au/p/<ID>.
+      This vocabulary represents protocol identifiers, titles, category paths and
+      standard mapping as HemOnc regimen concepts and relationships; it does not reproduce
+      eviQ clinical protocol content. Changes include conversion to OMOP concepts and
+      addition of category relationships from eviQ URL paths and HemOnc mappings.
+    source_url: https://www.eviq.org.au/
+sheet:
+  - "https://docs.google.com/spreadsheets/d/1nbbyGjRlJ7TCq_-3Pm6o2W1klr6BGHuzCCZPO404Kf8/export?format=csv&gid=1916103000"
+relationships: "https://docs.google.com/spreadsheets/d/1nbbyGjRlJ7TCq_-3Pm6o2W1klr6BGHuzCCZPO404Kf8/export?format=csv&gid=1893842660"
+concept_classes: "https://docs.google.com/spreadsheets/d/1nbbyGjRlJ7TCq_-3Pm6o2W1klr6BGHuzCCZPO404Kf8/export?format=csv&gid=955877149"
